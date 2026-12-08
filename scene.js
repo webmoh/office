@@ -34,6 +34,8 @@
   function actorFor(id, unit, side, seed) {
     return {
       id: id, avatar: unit.avatar, body: unit.body, head: unit.head, arm: unit.arm,
+      legs: unit.legs || null, legHinge: !!(unit.legs && unit.legs.userData && unit.legs.userData.hinge),
+      baseY: unit.seatY || 0, status: unit.status || 'active',
       deskX: unit.deskX, deskZ: unit.deskZ,
       homeX: unit.homeX, homeZ: unit.homeZ,
       x: unit.homeX, z: unit.homeZ,
@@ -218,6 +220,7 @@
     var skinMat = mat(st.skin, { roughness: 0.85 });
     var hairMat = mat(st.hairColor, { roughness: 0.9 });
     var body = new THREE.Object3D(), head = new THREE.Object3D(), arm = new THREE.Object3D();
+    var legsGrp = null;
 
     if (mode === 'avatar') {
       var sp = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -234,8 +237,9 @@
       var bodyMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, metalness: 0.08 });
       body = new THREE.Mesh(new THREE.CapsuleGeometry(0.17 * sc, 0.30 * sc, 4, 12), bodyMat);
       body.position.y = 0.84 * sc; body.castShadow = true; g.add(body);
-      var legs = new THREE.Mesh(new THREE.CylinderGeometry(0.125 * sc, 0.145 * sc, 0.52 * sc, 10), mat(0x2f3a4a, { roughness: 0.85 }));
-      legs.position.y = 0.27 * sc; legs.castShadow = true; g.add(legs);
+      var legsMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.125 * sc, 0.145 * sc, 0.52 * sc, 10), mat(0x2f3a4a, { roughness: 0.85 }));
+      legsMesh.position.y = 0.27 * sc; legsMesh.castShadow = true;
+      legsGrp = new THREE.Group(); legsGrp.userData.hinge = false; legsGrp.add(legsMesh); g.add(legsGrp);
       if (st.skirt) {
         var skirt = new THREE.Mesh(new THREE.ConeGeometry(0.245 * sc, 0.36 * sc, 12), bodyMat);
         skirt.position.y = 0.60 * sc; skirt.castShadow = true; g.add(skirt);
@@ -259,9 +263,14 @@
       // low-poly person: one project colour, head + torso + two arms + legs
       var uni = new THREE.MeshStandardMaterial({ color: (o.color != null ? o.color : accent), roughness: 0.6, metalness: 0.06 });
       var dark = mat(0x2b3442, { roughness: 0.85 });
+      // legs hang from a hip hinge so the same figure can stand or sit
+      legsGrp = new THREE.Group();
+      legsGrp.position.y = 0.58 * sc;
+      legsGrp.userData.hinge = true;
       var legL = box(0.085 * sc, 0.58 * sc, 0.10 * sc, dark);
-      legL.position.set(-0.075 * sc, 0.29 * sc, 0); legL.castShadow = true; g.add(legL);
-      var legR = legL.clone(); legR.position.x = 0.075 * sc; g.add(legR);
+      legL.position.set(-0.075 * sc, -0.29 * sc, 0); legL.castShadow = true; legsGrp.add(legL);
+      var legR = legL.clone(); legR.position.x = 0.075 * sc; legsGrp.add(legR);
+      g.add(legsGrp);
       if (st.skirt) {
         var sk2 = new THREE.Mesh(new THREE.ConeGeometry(0.255 * sc, 0.42 * sc, 12), uni);
         sk2.position.y = 0.56 * sc; sk2.castShadow = true; g.add(sk2);
@@ -308,7 +317,17 @@
       crown.name = 'crown';
       g.add(crown);
     }
-    return { group: g, body: body, head: head, arm: arm, scale: sc };
+    return { group: g, body: body, head: head, arm: arm, legs: legsGrp, scale: sc };
+  }
+
+  /* ---------------- sitting ---------------- */
+  var SEAT_TOP = 0.50;                       // top of the desk chair seat
+  var SEAT_LEG = Math.PI * 0.47;             // thighs forward, shins down
+  function sitFigure(fig, seatTop) {
+    if (!fig) return 0;
+    var hip = 0.58 * (fig.scale || 1);
+    if (fig.legs && fig.legs.userData && fig.legs.userData.hinge) fig.legs.rotation.x = SEAT_LEG;
+    return (seatTop == null ? SEAT_TOP : seatTop) - hip;   // drop so the hips rest on the seat
   }
 
   /* ---------------- one desk (one agent) ---------------- */
@@ -337,6 +356,12 @@
       new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: hex, emissiveIntensity: 0.85, roughness: 0.35, metalness: 0 }));
     screen.position.set(0, 0.25, 0.031);
     mon.add(screen);
+    // a thin bright line that scrolls down the screen while the agent is working
+    var band = new THREE.Mesh(new THREE.PlaneGeometry(mw - 0.16, 0.03),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 }));
+    band.position.set(0, 0.25, 0.033);
+    band.visible = false;
+    mon.add(band);
     grp.add(mon);
     var paper = box(0.3, 0.015, 0.2, mat(0x3b4759, { roughness: 0.9 }));
     paper.position.set(w / 2 - 0.24, 0.675, d / 2 - 0.18);
@@ -362,16 +387,18 @@
       wx = (o.ox || 0) + o.x;
       wz = (o.oz || 0) + o.z - d * 0.02;
     } else {
-      // standing at their own desk, so they read as people, not pods
-      chair.visible = false;
-      wx = (o.ox || 0) + o.x + 0.15;
-      wz = (o.oz || 0) + o.z + d / 2 + 0.30;
+      // everyone sits on the chair in front of their own screen, owner included
+      chair.visible = true;
+      wx = (o.ox || 0) + o.x;
+      wz = (o.oz || 0) + o.z + d / 2 + 0.33;
     }
-    agent.position.set(wx, 0, wz);
+    var seatY = mode === 'avatar' ? 0 : sitFigure(fig, SEAT_TOP);
+    agent.position.set(wx, seatY, wz);
     R.actorsLayer.add(agent);
     parent.add(grp);
     return {
       group: grp, screen: screen, avatar: agent, screenMat: screen.material, x: o.x, z: o.z,
+      band: band, status: o.status, seatY: seatY, legs: fig.legs,
       deskX: wx, deskZ: (o.oz || 0) + o.z, homeX: wx, homeZ: wz,
       body: body, head: head, arm: armPivot, scale: sc
     };
@@ -426,20 +453,35 @@
       grp.add(badge);
       return grp;
     }
-    var fig2 = buildFigure({ mode: 'human', look: 'man', accent: accent, color: OWNER.suit, sc: 1.24 });
+    var sc2 = 1.24;
+    var fig2 = buildFigure({ mode: 'human', look: 'man', accent: accent, color: OWNER.suit, sc: sc2 });
+    var seatY2 = sitFigure(fig2, 0.505);
+    fig2.group.position.set(0, seatY2, 0.5);      // on his own chair, facing the desk
     grp.add(fig2.group);
-    var bb = new THREE.Box3().setFromObject(fig2.group);
-    var h = bb.max.y - bb.min.y;
-    var chestY = bb.min.y + h * 0.63;
-    var shirt = box(0.15, h * 0.2, 0.05, mat(0xe9eef6, { roughness: 0.8 }));
-    shirt.position.set(0, chestY, 0.17); grp.add(shirt);
-    var tie = box(0.055, h * 0.19, 0.03, goldMat);
-    tie.position.set(0, chestY, 0.2); grp.add(tie);
-    var star = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), new THREE.MeshStandardMaterial({ color: OWNER.hex, emissive: OWNER.hex, emissiveIntensity: 1.4, roughness: 0.25, metalness: 0.4 }));
-    star.position.set(0, bb.max.y + 0.22, 0);
+    // shirt + gold tie ride on the figure, so they stay on the chest in any pose
+    var shirt = box(0.17 * sc2, 0.26 * sc2, 0.05, mat(0xe9eef6, { roughness: 0.8 }));
+    shirt.position.set(0, 0.99 * sc2, -0.17 * sc2);
+    fig2.group.add(shirt);
+    var tie = box(0.06 * sc2, 0.24 * sc2, 0.03, goldMat);
+    tie.position.set(0, 0.97 * sc2, -0.20 * sc2);
+    fig2.group.add(tie);
+    var star = new THREE.Mesh(new THREE.OctahedronGeometry(0.17, 0), new THREE.MeshStandardMaterial({ color: OWNER.hex, emissive: OWNER.hex, emissiveIntensity: 1.4, roughness: 0.25, metalness: 0.4 }));
+    star.position.set(0, 1.66 * sc2, 0);
     star.rotation.y = Math.PI / 4;
-    grp.add(star);
-    ownerRing(grp, 0.4, 0.01);
+    star.name = 'ownerStar';
+    fig2.group.add(star);
+    // gold epaulettes: the suit reads as "the owner" from behind too
+    [-1, 1].forEach(function (sgn) {
+      var ep = box(0.13 * sc2, 0.05, 0.11 * sc2, goldMat);
+      ep.position.set(sgn * 0.19 * sc2, 1.17 * sc2, 0);
+      fig2.group.add(ep);
+    });
+    // gold rug + ring on the plinth under his chair, so the owner's spot is obvious
+    var rug = box(1.15, 0.02, 0.75, new THREE.MeshStandardMaterial({ color: OWNER.hex, emissive: OWNER.hex, emissiveIntensity: 0.18, roughness: 0.85 }));
+    rug.position.set(0, 0.345, 0.35);
+    grp.add(rug);
+    var rg2 = ownerRing(grp, 0.5, 0.36);
+    rg2.position.set(0, 0.36, 0.35);
     return grp;
   }
 
@@ -475,10 +517,12 @@
       chair.position.set(0, 0.46, 0.5); chair.castShadow = true; g.add(chair);
       var back = box(0.5, 0.5, 0.08, mat(0x46506a, { roughness: 0.75 }));
       back.position.set(0, 0.72, 0.72); g.add(back);
+      var backRim = box(0.52, 0.055, 0.1, gold);
+      backRim.position.set(0, 0.99, 0.72); g.add(backRim);
       if (OWNER.style !== 'off') {
         var of = buildOwnerFigure(g, 0xf2c14a);
         if (OWNER.style === 'seat') { of.position.set(0.02, 0.34, 0.16); of.rotation.y = Math.PI; }
-        else { of.position.set(-1.18, 0.34, 0.22); of.rotation.y = 0.42; }
+        else { of.position.set(0, 0, 0); }        // the seated owner carries its own chair offset
         g.add(of);
       }
       return;
@@ -563,7 +607,7 @@
     var slot = {
       id: room.id, empty: !!room.empty, col: col, row: row, group: g, ring: null, avatar: null,
       screen: null, lift: 0, phase: index * 0.9, anchor: new THREE.Vector3(x, CARD_Y, z),
-      avatars: [], screens: [], rings: [], desks: [], actors: []
+      avatars: [], screens: [], screenStatus: [], bands: [], rings: [], desks: [], actors: []
     };
 
     if (room.owner || room.hall) {
@@ -626,6 +670,7 @@
       var head = deskUnit(g, { x: 0, z: -0.92, w: 2.05, d: 0.95, manager: true, accent: accent, status: mgr.status, look: mgr.look, color: mgr.color, ox: x, oz: z });
       head.roomId = room.id;
       slot.avatars.push(head.avatar); slot.screens.push(head.screenMat);
+      slot.screenStatus.push(head.status); slot.bands.push(head.band);
       slot.desks.push({ x: head.deskX, z: head.deskZ, w: 2.05, d: 0.95, manager: true });
       slot.actors.push(actorFor(mgr.id, head, 1, index));
 
@@ -639,6 +684,7 @@
         var u = deskUnit(g, { x: sp.x, z: sp.z, w: sw, d: sd, manager: false, accent: accent, status: a.status, look: a.look, color: a.color, ox: x, oz: z });
         u.roomId = room.id;
         slot.avatars.push(u.avatar); slot.screens.push(u.screenMat);
+        slot.screenStatus.push(u.status); slot.bands.push(u.band);
         slot.desks.push({ x: u.deskX, z: u.deskZ, w: sw, d: sd, manager: false });
         slot.actors.push(actorFor(a.id, u, (sp.x <= 0 ? 1 : -1), index + k));
       });
@@ -858,7 +904,8 @@
           var wp = A.queue[0];
           if (!wp) {
             A.state = 'idle'; A.x = A.homeX; A.z = A.homeZ;
-            A.avatar.position.set(A.x, 0, A.z); A.avatar.rotation.y = 0;
+            A.avatar.position.set(A.x, A.baseY || 0, A.z); A.avatar.rotation.y = 0;
+            if (A.legHinge && A.legs) A.legs.rotation.x = SEAT_LEG;
           } else if (wp.pause != null) {
             A.queue.shift(); A.state = 'pause'; A.timer = wp.pause / 1000;
           } else if (wp.seat) {
@@ -872,34 +919,71 @@
             else { A.x += ddx / dist * step; A.z += ddz / dist * step; }
             A.walkPhase += adt * 10;
             A.avatar.position.x = A.x; A.avatar.position.z = A.z;
-            if (!R.reduce) A.avatar.position.y = Math.abs(Math.sin(A.walkPhase)) * 0.05;
+            if (A.legHinge && A.legs && A.legs.rotation.x !== 0) A.legs.rotation.x = 0;   // stands up to walk
+            A.avatar.position.y = R.reduce ? 0 : Math.abs(Math.sin(A.walkPhase)) * 0.05;
             if (dist > 0.02) A.avatar.rotation.y = Math.atan2(-ddx, -ddz);
           }
         }
-        if (!R.reduce) {
-          if (A.state === 'seat') {
-            A.body.rotation.x = 0.16; A.arm.rotation.z = 0.35;
-            A.arm.rotation.x = Math.sin(t * 1.6 + A.walkPhase) * 0.12;
-            A.head.rotation.y = Math.sin(t * 0.9 + A.walkPhase) * 0.2;
-          } else if (A.state === 'pause') {
-            A.arm.rotation.z = 0.95; A.body.rotation.x = -0.04; A.arm.rotation.x = 0;
-            A.head.rotation.y = Math.sin(t * 1.1 + A.walkPhase) * 0.18;
-          } else if (A.state !== 'idle') {
-            A.arm.rotation.z = Math.sin(A.walkPhase) * 0.5; A.body.rotation.x = 0.06;
-            A.arm.rotation.x = 0; A.head.rotation.y = 0;
-          } else if (A.activity === 'working') {
-            A.body.rotation.x = 0.13; A.arm.rotation.z = 0;
-            A.arm.rotation.x = Math.sin(t * 7 + A.walkPhase) * 0.22;
-            A.head.rotation.y = Math.sin(t * 0.7 + A.walkPhase) * 0.05;
-          } else {
-            A.body.rotation.x = 0; A.arm.rotation.x = 0; A.arm.rotation.z = 0;
-            A.head.rotation.y = Math.sin(t * 0.8 + A.walkPhase) * 0.16;
+        var busy = (A.status === 'active' || A.activity === 'working');
+        if (R.reduce) {
+          // reduced motion: hold the pose, no idle movement
+          if (A.state === 'idle') {
+            A.body.rotation.x = 0.15; A.arm.rotation.x = 0; A.arm.rotation.z = 0;
+            A.avatar.position.y = A.baseY || 0;
           }
+        } else if (A.state === 'seat') {
+          A.body.rotation.x = 0.16; A.arm.rotation.z = 0.35;
+          A.arm.rotation.x = Math.sin(t * 1.6 + A.walkPhase) * 0.12;
+          A.head.rotation.y = Math.sin(t * 0.9 + A.walkPhase) * 0.2;
+        } else if (A.state === 'pause') {
+          A.arm.rotation.z = 0.95; A.body.rotation.x = -0.04; A.arm.rotation.x = 0;
+          A.head.rotation.y = Math.sin(t * 1.1 + A.walkPhase) * 0.18;
+        } else if (A.state !== 'idle') {
+          A.arm.rotation.z = Math.sin(A.walkPhase) * 0.5; A.body.rotation.x = 0.06;
+          A.arm.rotation.x = 0; A.head.rotation.y = 0;
+        } else if (busy) {
+          // working: typing hands, slight lean, shoulders breathing
+          A.body.rotation.x = 0.17; A.arm.rotation.z = 0;
+          A.arm.rotation.x = Math.sin(t * 7 + A.walkPhase) * 0.20;
+          A.head.rotation.y = Math.sin(t * 0.7 + A.walkPhase) * 0.05;
+          A.head.rotation.x = 0.10 + Math.sin(t * 3.4 + A.walkPhase) * 0.03;
+          A.avatar.position.y = (A.baseY || 0) + Math.abs(Math.sin(t * 5 + A.walkPhase)) * 0.012;
+        } else {
+          // waiting / done: sits still, only a slow head turn
+          A.body.rotation.x = 0.15; A.arm.rotation.x = 0.05; A.arm.rotation.z = 0;
+          A.head.rotation.x = 0;
+          A.head.rotation.y = Math.sin(t * 0.5 + A.walkPhase) * 0.13;
+          A.avatar.position.y = A.baseY || 0;
         }
       }
-      if (s.screens && s.screens.length && !R.reduce) {
+      if (s.screens && s.screens.length) {
         for (var sm = 0; sm < s.screens.length; sm++) {
-          s.screens[sm].emissiveIntensity = 0.72 + Math.sin(t * 2.2 + s.phase + sm * 0.9) * 0.18;
+          var st = (s.screenStatus && s.screenStatus[sm]) || 'waiting';
+          var scr = s.screens[sm];
+          var bd = s.bands && s.bands[sm];
+          var ph = s.phase + sm * 0.9;
+          if (R.reduce) {
+            // reduced motion: the screen still says what the agent is doing, it just holds still
+            scr.emissiveIntensity = st === 'active' ? 1.0 : (st === 'done' ? 0.44 : 0.62);
+            if (bd) bd.visible = false;
+            continue;
+          }
+          if (st === 'active') {
+            // working: bright screen, quick flicker, a line scrolling down it
+            scr.emissiveIntensity = 0.96 + Math.sin(t * 5.4 + ph) * 0.22;
+            if (bd) {
+              bd.visible = true;
+              var kk2 = (t * 0.42 + ph * 0.13) % 1;
+              bd.position.y = 0.25 + (0.5 - kk2) * 0.30;
+              bd.material.opacity = 0.28 + Math.sin(kk2 * Math.PI) * 0.34;
+            }
+          } else if (st === 'done') {
+            scr.emissiveIntensity = 0.44 + Math.sin(t * 0.9 + ph) * 0.04;
+            if (bd) bd.visible = false;
+          } else {
+            scr.emissiveIntensity = 0.62 + Math.sin(t * 1.5 + ph) * 0.07;
+            if (bd) bd.visible = false;
+          }
         }
       }
     }
@@ -1241,10 +1325,26 @@
         (s.actors || []).forEach(function (a) {
           if (id && a.id !== id) return;
           out.push({
-            id: a.id, room: s.id, state: a.state, activity: a.activity,
+            id: a.id, room: s.id, state: a.state, activity: a.activity, status: a.status,
             x: +a.x.toFixed(2), z: +a.z.toFixed(2),
+            seatY: +(a.baseY || 0).toFixed(3), legX: a.legs ? +a.legs.rotation.x.toFixed(2) : 0,
             away: (Math.abs(a.x - a.homeX) + Math.abs(a.z - a.homeZ)) > 0.3
           });
+        });
+      });
+      return out;
+    },
+    motionSample: function () {
+      var out = [];
+      R.slots.forEach(function (s) {
+        var a = (s.actors || [])[0];
+        out.push({
+          id: s.id,
+          status: (s.screenStatus && s.screenStatus[0]) || '',
+          screen: (s.screens && s.screens[0]) ? +s.screens[0].emissiveIntensity.toFixed(3) : null,
+          band: (s.bands && s.bands[0]) ? (s.bands[0].visible ? +s.bands[0].position.y.toFixed(3) : null) : null,
+          arm: (a && a.arm) ? +a.arm.rotation.x.toFixed(3) : null,
+          y: (a && a.avatar) ? +a.avatar.position.y.toFixed(3) : null
         });
       });
       return out;
