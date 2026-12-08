@@ -383,6 +383,20 @@
     setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 2800);
   }
 
+  /* Groq 429: the client retries by itself; tell the user what is happening instead of
+     leaving a frozen "بيكتب…" on screen. Throttled so a burst of calls makes one toast. */
+  var lastLimitToast = 0;
+  if (window.Groq && Groq.setRetryNotice) {
+    Groq.setRetryNotice(function (n) {
+      if (!n) return;
+      if (n.kind === 'model') { toast('حد Groq اتزنق — بحاول بموديل أصغر'); return; }
+      if (Date.now() - lastLimitToast < 6000) return;
+      lastLimitToast = Date.now();
+      var secs = Math.max(1, Math.round((n.waitMs || 0) / 1000));
+      toast('حد Groq مزدحم — بحاول تاني بعد ' + secs + ' ثانية');
+    });
+  }
+
   /* ---------------- header + sidebar ---------------- */
   function renderHeader() {
     $('#officeName').textContent = state.officeName;
@@ -1582,7 +1596,7 @@
           'انت دلوقتي في اجتماع في قاعة المكتب. الموضوع: «' + m.topic + '». الحاضرين: ' + names + '.\n' +
           'ادّي مساهمة واحدة قصيرة (سطرين بالكتير) من بريفك انت بس، من غير أي سؤال لوكيل تاني.';
         return Groq.chat({
-          key: cfg.key, model: cfg.model, maxTokens: 700,
+          key: cfg.key, model: cfg.model, maxTokens: 450,
           messages: [{ role: 'system', content: sys }, { role: 'user', content: 'مساهمتك في الاجتماع؟' }]
         }).then(function (res) {
           m.minutes.push({ id: x.a.id, name: x.a.name, project: x.p.name, text: stripAsk((res && res.text) || '').trim() || '—' });
@@ -1597,7 +1611,7 @@
       var body = m.minutes.map(function (mm) { return '• ' + mm.name + ': ' + (mm.text || mm.err || '—'); }).join('\n');
       var sys2 = chatBrief(lead.p, lead.a) + '\nانت اللي بتكتب محضر الاجتماع بالعربي المصري: 3-5 سطور، قرارات ونقاط تنفيذ بس، من غير مقدمات.';
       return Groq.chat({
-        key: cfg.key, model: cfg.model, maxTokens: 900,
+        key: cfg.key, model: cfg.model, maxTokens: 600,
         messages: [{ role: 'system', content: sys2 }, { role: 'user', content: 'الموضوع: ' + m.topic + '\nالمساهمات:\n' + body }]
       });
     }).then(function (res) {
@@ -1610,7 +1624,8 @@
       toast('خلص الاجتماع — المحضر جاهز');
     }).catch(function (err) {
       m.status = 'done'; m.doneAt = Date.now();
-      m.err = 'الاجتماع وقف قبل المحضر: ' + ((err && err.text) || 'مشكلة في الاتصال');
+      m.err = 'الاجتماع وقف قبل المحضر: ' + ((err && err.text) || 'مشكلة في الاتصال') +
+        ((err && err.detail) ? ' · ' + err.detail : '');
       save(); renderMeetBadge();
       addEvent('اجتماع القاعة وقف قبل المحضر');
       setTimeout(function () { if (window.OfficeScene && OfficeScene.dismiss) OfficeScene.dismiss(); }, 2600);
@@ -1656,7 +1671,7 @@
         '<div class="st-pane" data-pane="links" hidden>' +
           '<div class="links" id="stLinks"></div>' +
           '<div class="chips"><button class="btn" id="stLinkAdd" type="button">أضف وصلة</button></div>' +
-          '<span class="hintline">كل وصلة ليها اسم ورابط. وصلة اسمها فيه «الإيميلات» بتتبعت للوكيل كإيميلات (آخر 10: من، الموضوع، مقتطف، التاريخ، مقروء). أي وصلة تانية: لو سؤالك فيه اسمها، التطبيق بيناديها ويحط الرد الخام (أول 2500 حرف) في البرومبت. اللي بيرجع من الوصلات بيتحط في برومبت الوكيل وبيتبعت لـ Groq مع سؤالك. الوصلات بتتخزن على الجهاز ده بس ومش بتتزامن.</span>' +
+          '<span class="hintline">كل وصلة ليها اسم ورابط. وصلة اسمها فيه «الإيميلات» بتتبعت للوكيل كإيميلات (آخر 5: من، الموضوع، مقتطف قصير، التاريخ، مقروء). أي وصلة تانية: لو سؤالك فيه اسمها، التطبيق بيناديها ويحط الرد الخام (أول 2500 حرف) في البرومبت. اللي بيرجع من الوصلات بيتحط في برومبت الوكيل وبيتبعت لـ Groq مع سؤالك. الوصلات بتتخزن على الجهاز ده بس ومش بتتزامن.</span>' +
         '</div>' +
         '<div class="st-pane" data-pane="sync" hidden>' +
           '<div class="field"><label for="stSync">رمز المزامنة</label>' +
@@ -2146,6 +2161,7 @@
     var arr = Array.isArray(j) ? j : ((j && (j.emails || j.items || j.data || j.messages || j.result)) || []);
     if (!Array.isArray(arr)) return [];
     return arr.slice(0, 10).map(function (m) {
+      // keep prompts small: Groq's free tier counts every input token against the TPM limit
       m = m || {};
       var labels = m.labels || m.labelIds || [];
       var unread = (typeof m.unread === 'boolean') ? m.unread
@@ -2153,7 +2169,7 @@
       return {
         from: String(m.from || m.From || m.sender || '').slice(0, 160),
         subject: String(m.subject || m.Subject || '(بدون موضوع)').slice(0, 200),
-        snippet: String(m.snippet || m.preview || '').replace(/\s+/g, ' ').slice(0, 240),
+        snippet: String(m.snippet || m.preview || '').replace(/\s+/g, ' ').slice(0, 160),
         date: String(m.date || m.Date || '').slice(0, 60),
         unread: !!unread
       };
@@ -2210,12 +2226,15 @@
   }
 
   function emailBlock(emails) {
+    // 5 emails with a 140-char snippet: enough for a normal question, small enough
+    // that one ask stays well under Groq's per-minute token budget.
+    var few = emails.slice(0, 5);
     return [
       'إيميلات المستخدم الحقيقية دلوقتي (جاية من وصلة «الإيميلات» اللي هو ظبطها — دي بيانات حقيقية، مش تخمين):',
-      emails.map(function (m, i) {
+      few.map(function (m, i) {
         return (i + 1) + ') من: ' + (m.from || '—') + ' · الموضوع: ' + (m.subject || '—') +
           ' · ' + (m.date || '—') + ' · ' + (m.unread ? 'غير مقروء' : 'مقروء') +
-          '\n   مقتطف: ' + (m.snippet || '—');
+          '\n   مقتطف: ' + String(m.snippet || '—').slice(0, 140);
       }).join('\n'),
       'استخدم الإيميلات دي لو السؤال عنها. متألفش إيميل ولا مرسل ولا رقم مش موجود في اللستة، ولو اللي مطلوب مش موجود فيها قول كده.'
     ].join('\n');
