@@ -828,12 +828,12 @@
           if (dep) {
             OfficeScene.handoff(a.id, dep, { wait: 2400 });
             var dp = agentById(p, dep);
-            addEvent('«' + a.name + '» راح لـ«' + (dp ? dp.name : 'وكيل') + '» يستنى نتيجته قبل ما يكمّل «' + v + '»');
+            addEvent('«' + a.name + '» راح لـ«' + (dp ? dp.name : 'وكيل') + '» يستنى نتيجته');
           } else if (mgr && mgr.id !== a.id) {
             OfficeScene.handoff(mgr.id, a.id, { wait: 1800 });
-            addEvent('«' + mgr.name + '» راح لـ«' + a.name + '» يسلّمه مهمة: ' + v);
+            addEvent('«' + mgr.name + '» راح لـ«' + a.name + '» يسلّمه مهمة جديدة');
           } else {
-            addEvent('«' + a.name + '» بدأ يشتغل على: ' + v);
+            addEvent('«' + a.name + '» بدأ يشتغل على مهمة جديدة');
           }
         }
         save(); closeModal(); renderAll(); openAgentSheet(id);
@@ -847,7 +847,7 @@
           var mgr2 = managerOf(p);
           if (mgr2 && mgr2.id !== a.id && window.OfficeScene && OfficeScene.handoff) {
             OfficeScene.handoff(mgr2.id, a.id, { wait: 2200 });
-            addEvent('«' + mgr2.name + '» راح لـ«' + a.name + '» يتابع مهمة واقفة' + (task ? ': ' + task.text : ''));
+            addEvent('«' + mgr2.name + '» راح لـ«' + a.name + '» يتابع مهمة واقفة');
           }
           save(); closeModal(); renderAll(); openAgentSheet(id);
           return;
@@ -1317,6 +1317,9 @@
 
   /* ---------------- inter-agent requests (one hop, max 2 per turn) ---------------- */
   var ASK_RE = /\[\[ASK:([^|\]]+)\|([^\]]*)\]\]/;
+  function stripAsk(t) {
+    return String(t || '').replace(/\[\[ASK:[^\]]*\]\]/g, '').replace(/\[\[ASK:[\s\S]*$/, '').replace(/\s+$/, '');
+  }
   function allAgents() {
     var out = [];
     state.projects.forEach(function (p) {
@@ -1368,7 +1371,9 @@
   }
   function finishAnswer(f, list, txt) {
     setAsking(f.a.id, '');
-    list.push({ role: 'assistant', text: txt, at: Date.now() });
+    var shown = stripAsk(txt);
+    if (!shown) shown = 'معلش، مردتش بحاجة مفيدة. جرب تسألني تاني.';
+    list.push({ role: 'assistant', text: shown, at: Date.now() });
     if (list.length > 60) list.splice(0, list.length - 60);
     save();
     if (chatUI.agentId === f.a.id) renderChatMsgs();
@@ -1380,7 +1385,7 @@
     var gotMsg = xchg(t.a.id, { role: 'xgot', fid: f.a.id, fname: f.a.name, fproj: f.p.name, q: q });
     setAsking(f.a.id, t.a.name);
     if (window.OfficeScene && OfficeScene.handoff) OfficeScene.handoff(f.a.id, t.a.id, { wait: 7000 });
-    addEvent('«' + f.a.name + '» راح لـ«' + t.a.name + '» في مشروع «' + t.p.name + '» يسأله: ' + q);
+    addEvent('«' + f.a.name + '» راح لـ«' + t.a.name + '» في مشروع «' + t.p.name + '» يسأله');
     var sys = chatBrief(t.p, t.a) + '\n' +
       'ملاحظة: السؤال جاي من وكيل تاني في نفس المكتب («' + f.a.name + '» من مشروع «' + f.p.name + '»). ' +
       'رد من بريفك ومعلوماتك بس، مختصر ومباشر، ومن غير أي سطر [[ASK]]. لو مش من اختصاصك قول كده.';
@@ -1393,7 +1398,7 @@
       askMsg.answer = ans; gotMsg.answer = ans;
       save();
       if (chatUI.agentId === f.a.id || chatUI.agentId === t.a.id) renderChatMsgs();
-      addEvent('«' + t.a.name + '» رد على «' + f.a.name + '»: ' + ans.slice(0, 90));
+      addEvent('«' + t.a.name + '» رد على «' + f.a.name + '»');
       if (window.OfficeScene && OfficeScene.hold) OfficeScene.hold(f.a.id, 2600);
       finalReply(f, '[' + t.a.name + ' بعتلك الرد ده: ' + ans + ']\nرد على سؤالي الأصلي بالاعتماد على الرد ده، في سطرين بالكتير.',
         stream, mtext, box, list, retryMsg);
@@ -1404,7 +1409,7 @@
       gotMsg.err = 'السؤال وصل بس مقدرتش أرد: ' + why;
       save();
       if (chatUI.agentId === f.a.id || chatUI.agentId === t.a.id) renderChatMsgs();
-      addEvent('«' + f.a.name + '» مقدرش يوصل لـ«' + t.a.name + '»: ' + why);
+      addEvent('«' + f.a.name + '» مقدرش يوصل لـ«' + t.a.name + '»');
       if (window.OfficeScene && OfficeScene.hold) OfficeScene.hold(f.a.id, 1200);
       finalReply(f, '[' + t.a.name + ' مردش عليك: ' + why + ']\nقول للمستخدم بصراحة إنك سألت ومردش، ورد باللي عندك.',
         stream, mtext, box, list, retryMsg);
@@ -1430,7 +1435,7 @@
       signal: chatUI.abort ? chatUI.abort.signal : undefined,
       onDelta: function (d) {
         acc += d;
-        if (mtext) { mtext.innerHTML = esc(acc).replace(/\n/g, '<br>'); if (box) box.scrollTop = box.scrollHeight; }
+        if (mtext) { mtext.innerHTML = esc(stripAsk(acc)).replace(/\n/g, '<br>'); if (box) box.scrollTop = box.scrollHeight; }
       }
     }).then(function (res) {
       var txt = ((res && res.text) || acc).replace(ASK_RE, '').trim();
@@ -1543,7 +1548,7 @@
       onDelta: function (d) {
         full += d;
         if (mtext && mtext.textContent.indexOf(d) === -1) { /* noop */ }
-        mtext.innerHTML = esc(full).replace(/\n/g, '<br>');
+        mtext.innerHTML = esc(stripAsk(full)).replace(/\n/g, '<br>');
         box.scrollTop = box.scrollHeight;
       }
     }).then(function (res) {
@@ -1591,6 +1596,17 @@
   }
 
   /* ---------------- wiring ---------------- */
+  function setMode(m) {
+    if (m !== 'view' && m !== 'run') return;
+    if (m === state.mode) return;
+    state.mode = m;
+    save(); renderHeader(); renderSidebar(); renderCards();
+    if (m === 'run') {
+      toast(hasKey() ? 'وضع التنفيذ الفعلي شغال — افتح غرفة وكيل المصاريف وارفع ملف'
+                     : 'وضع التنفيذ الفعلي — محتاج مفتاح Groq من الإعدادات');
+    }
+  }
+
   function wire() {
     $('#btnAddAgent').addEventListener('click', function () { openApproval(null); });
     $('#btnSettings').addEventListener('click', openSettings);
@@ -1602,17 +1618,10 @@
     });
 
     document.querySelectorAll('.mode').forEach(function (b) {
-      b.addEventListener('click', function () {
-        var m = b.getAttribute('data-mode');
-        if (m === state.mode) return;
-        state.mode = m;
-        save(); renderHeader(); renderSidebar(); renderCards();
-        if (m === 'run') {
-          toast(hasKey() ? 'وضع التنفيذ الفعلي شغال — افتح غرفة وكيل المصاريف وارفع ملف'
-                         : 'وضع التنفيذ الفعلي — محتاج مفتاح Groq من الإعدادات');
-        }
-      });
+      b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); });
     });
+    var rbb = $('#runBarBack');
+    if (rbb) rbb.addEventListener('click', function () { setMode('view'); });
     var rbs = $('#runBarSettings');
     if (rbs) rbs.addEventListener('click', openSettings);
     var fi = $('#fileInput');
@@ -1741,7 +1750,7 @@
       }
     }
     renderAll();
-    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet };
+    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload };
     window.__office.state = state;
     setInterval(function () { renderEvents(); }, 60000);
   }
