@@ -18,7 +18,7 @@
     paused: { label: 'متوقف', hex: '#8a97ae', css: 'paused' }
   };
   var ACCENTS = ['#38d6b6', '#8f7df8', '#f2b544', '#59a8f5', '#ef8fb4', '#43d97f'];
-  var BUILD = 'v0.2.1 · 2026-12-08';
+  var BUILD = 'v0.3.0 · 2026-12-08';
   var memOnly = false, rtTimer = null;
   var sceneMounted = false;
   function isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
@@ -1470,7 +1470,7 @@
   function openSettings() {
     var cfg = Groq.cfg();
     var html =
-      '<div class="modal-head"><h2>الإعدادات</h2><p>اسم المكتب، ومفتاح التنفيذ الفعلي</p></div>' +
+      '<div class="modal-head"><h2>الإعدادات</h2><p>اسم المكتب، مفتاح التنفيذ الفعلي، ومصادر الوكيل</p></div>' +
       '<div class="modal-body">' +
         '<div class="field"><label for="stName">اسم المكتب</label><input id="stName" type="text" value="' + esc(state.officeName) + '"/></div>' +
         '<div class="field"><label for="stKey">Groq API key — للتنفيذ الفعلي</label>' +
@@ -1489,6 +1489,14 @@
           '<button class="btn btn-danger" id="stKeyClear" type="button">امسح المفتاح</button>' +
         '</div>' +
         '<div class="test-out" id="stTestOut" hidden></div>' +
+        '<div class="field"><label for="stHook">رابط webhook الإيميلات (اختياري)</label>' +
+          '<div class="key-row">' +
+            '<input id="stHook" type="url" dir="ltr" value="' + esc(emailHook()) + '" placeholder="https://n8n.example.com/webhook/office-emails" autocomplete="off" spellcheck="false"/>' +
+            '<button class="btn" id="stHookTest" type="button">اختبر</button>' +
+          '</div>' +
+          '<span class="hintline">لو سجلت الرابط ده، الوكيل يبقى يقدر يقرا إيميلاتك: التطبيق بينادي الرابط من المتصفح لما تسأله عن إيميلاتك. اللي بيرجع (آخر 10 إيميلات: من، الموضوع، مقتطف، التاريخ، مقروء) بيتحط في برومبت الوكيل وبيتبعت لـ Groq مع سؤالك. الرابط بيتخزن على الجهاز ده بس ومش بيتزامن. اختبره الأول: لازم يرجع إيميلات.</span>' +
+          '<div class="test-out" id="stHookOut" hidden></div>' +
+        '</div>' +
         '<div class="cost-line"><span aria-hidden="true">●</span><span>بيانات المكتب محفوظة في المتصفح على الجهاز ده — مفيش سيرفر ومفيش اشتراك.</span></div>' +
         '<div class="field"><label for="stSync">رمز المزامنة</label>' +
           '<div class="key-row">' +
@@ -1524,6 +1532,9 @@
         this.textContent = show ? 'إخفاء' : 'إظهار';
       });
       $('#stSave', root).addEventListener('click', function () {
+        var hookVal = $('#stHook', root).value.trim();
+        if (hookVal && !/^https?:\/\//i.test(hookVal)) { toast('رابط webhook الإيميلات لازم يبدأ بـ http أو https'); return; }
+        setEmailHook(hookVal);
         var n = $('#stName', root).value.trim();
         if (n && n !== state.officeName) { addEvent('تم تغيير اسم المكتب لـ «' + n + '»'); state.officeName = n; }
         var typedKey = $('#stKey', root).value.trim();
@@ -1555,6 +1566,23 @@
         }).catch(function (err) {
           out.className = 'test-out bad';
           out.textContent = (err && err.text) || 'الاختبار فشل.';
+        });
+      });
+      var ht = $('#stHookTest', root);
+      if (ht) ht.addEventListener('click', function () {
+        var ho = $('#stHookOut', root);
+        var url = $('#stHook', root).value.trim();
+        ho.hidden = false; ho.className = 'test-out'; ho.textContent = 'بجرب الرابط…';
+        if (!url) { ho.className = 'test-out bad'; ho.textContent = 'مفيش رابط. سيب الخانة فاضية لو مش عايز الوكيل يقرا إيميلات.'; return; }
+        if (!/^https?:\/\//i.test(url)) { ho.className = 'test-out bad'; ho.textContent = 'الرابط لازم يبدأ بـ http أو https'; return; }
+        fetchEmails(url).then(function (r) {
+          if (r.ok) {
+            ho.className = 'test-out ok';
+            ho.textContent = 'الرابط شغال · رجع ' + r.emails.length + ' إيميل · أول واحد: ' + r.emails[0].subject + ' — من ' + r.emails[0].from;
+          } else {
+            ho.className = 'test-out bad';
+            ho.textContent = 'الرابط مش راد: ' + r.text + ' — اتأكد إن الـworkflow متفعل وإنك باستخدم Production URL.';
+          }
         });
       });
       var kcc = $('#stKeyCloudClear', root);
@@ -1843,12 +1871,79 @@
     ].filter(Boolean).join('\n');
   }
 
-  function chatMessages(p, a) {
+  /* ---------------- emails via an n8n webhook (optional, stored on this device only) ---------------- */
+  var HOOK_STORE = 'msb-email-hook-v1';
+  function emailHook() {
+    try { return String(localStorage.getItem(HOOK_STORE) || '').trim(); } catch (e) { return ''; }
+  }
+  function setEmailHook(u) {
+    u = String(u || '').trim();
+    try { if (u) localStorage.setItem(HOOK_STORE, u); else localStorage.removeItem(HOOK_STORE); } catch (e) {}
+  }
+  var EMAIL_WORDS = /(ايميل|إيميل|بريد|وارد|inbox|email|e-mail|gmail)/i;
+  function wantsEmails(t) { return EMAIL_WORDS.test(String(t || '')); }
+
+  function normEmails(j) {
+    var arr = Array.isArray(j) ? j : ((j && (j.emails || j.items || j.data || j.messages || j.result)) || []);
+    if (!Array.isArray(arr)) return [];
+    return arr.slice(0, 10).map(function (m) {
+      m = m || {};
+      var labels = m.labels || m.labelIds || [];
+      var unread = (typeof m.unread === 'boolean') ? m.unread
+        : (Array.isArray(labels) ? labels.indexOf('UNREAD') !== -1 : false);
+      return {
+        from: String(m.from || m.From || m.sender || '').slice(0, 160),
+        subject: String(m.subject || m.Subject || '(بدون موضوع)').slice(0, 200),
+        snippet: String(m.snippet || m.preview || '').replace(/\s+/g, ' ').slice(0, 240),
+        date: String(m.date || m.Date || '').slice(0, 60),
+        unread: !!unread
+      };
+    }).filter(function (m) { return m.from || m.subject; });
+  }
+
+  function fetchEmails(url) {
+    url = url || emailHook();
+    if (!url) return Promise.resolve({ ok: false, code: 'nohook', text: 'مفيش رابط webhook متسجل' });
+    var ctl = null;
+    try { ctl = new AbortController(); } catch (e) { ctl = null; }
+    var to = setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) {} } }, 15000);
+    return fetch(url, { method: 'GET', headers: { Accept: 'application/json' }, signal: ctl ? ctl.signal : undefined })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (j) {
+        clearTimeout(to);
+        var emails = normEmails(j);
+        if (!emails.length) return { ok: false, code: 'empty', text: 'الرابط رد بس من غير إيميلات' };
+        return { ok: true, emails: emails };
+      })
+      .catch(function (e) {
+        clearTimeout(to);
+        var why = (e && e.name === 'AbortError') ? 'مردش في 15 ثانية' : ((e && e.message) || 'مشكلة اتصال');
+        return { ok: false, code: 'net', text: why };
+      });
+  }
+
+  function emailBlock(emails) {
+    return [
+      'إيميلات المستخدم الحقيقية دلوقتي (جاية من webhook الإيميلات اللي هو ظبطه — دي بيانات حقيقية، مش تخمين):',
+      emails.map(function (m, i) {
+        return (i + 1) + ') من: ' + (m.from || '—') + ' · الموضوع: ' + (m.subject || '—') +
+          ' · ' + (m.date || '—') + ' · ' + (m.unread ? 'غير مقروء' : 'مقروء') +
+          '\n   مقتطف: ' + (m.snippet || '—');
+      }).join('\n'),
+      'استخدم الإيميلات دي لو السؤال عنها. متألفش إيميل ولا مرسل ولا رقم مش موجود في اللستة، ولو اللي مطلوب مش موجود فيها قول كده.'
+    ].join('\n');
+  }
+
+  function chatMessages(p, a, extra) {
     var hist = chatOf(a).filter(function (m) { return m.role === 'assistant' || m.role === 'user'; })
       .slice(-10).map(function (m) {
         return { role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text };
       });
-    return [{ role: 'system', content: chatBrief(p, a) }].concat(hist);
+    var sys = chatBrief(p, a) + (extra ? ('\n\n' + extra) : '');
+    return [{ role: 'system', content: sys }].concat(hist);
   }
 
   function renderChatHead() {
@@ -1989,10 +2084,15 @@
     setAsking(f.a.id, t.a.name);
     if (window.OfficeScene && OfficeScene.handoff) OfficeScene.handoff(f.a.id, t.a.id, { wait: 7000 });
     addEvent('«' + f.a.name + '» راح لـ«' + t.a.name + '» في مشروع «' + t.p.name + '» يسأله');
-    var sys = chatBrief(t.p, t.a) + '\n' +
+    var sysTail = '\n' +
       'ملاحظة: السؤال جاي من وكيل تاني في نفس المكتب («' + f.a.name + '» من مشروع «' + f.p.name + '»). ' +
       'رد من بريفك وبياناتك بس، مختصر ومباشر، ومن غير أي سطر [[ASK]]. ' +
       'متعيدش السؤال في ردك ولا تنقل كلام الوكيل التاني، اكتب الإجابة بس. لو مش من اختصاصك قول كده.';
+    var mailP = (emailHook() && wantsEmails(q))
+      ? fetchEmails().then(function (er) { return er.ok ? ('\n\n' + emailBlock(er.emails)) : ''; })
+      : Promise.resolve('');
+    mailP.then(function (mailExtra) {
+    var sys = chatBrief(t.p, t.a) + sysTail + mailExtra;
     var askCtl = null;
     try { askCtl = new AbortController(); } catch (e) { askCtl = null; }
     var askTo = setTimeout(function () { if (askCtl) { try { askCtl.abort(); } catch (e) {} } }, 60000);
@@ -2025,6 +2125,7 @@
       finalReply(f, '[' + t.a.name + ' مردش عليك: ' + why + ']\n' +
         'السؤال ظاهر في بلوك لوحده، فمتكررش نصه. قول في سطر إنه مردش، ورد باللي عندك.',
         stream, mtext, box, list, retryMsg);
+    });
     });
   }
 
@@ -2153,9 +2254,11 @@
     var mtext = stream.querySelector('.mtext');
     var full = '';
     chatUI.abort = new AbortController();
-
+    var mailExtra = '';
+    function msgs() { return chatMessages(f.p, f.a, mailExtra); }
+    function startReply() {
     Groq.chatStream({
-      key: cfg.key, model: cfg.model, messages: chatMessages(f.p, f.a),
+      key: cfg.key, model: cfg.model, messages: msgs(),
       signal: chatUI.abort.signal, maxTokens: 1400,
       onDelta: function (d) {
         full += d;
@@ -2171,7 +2274,7 @@
         var retryCtl = null;
         try { retryCtl = new AbortController(); } catch (e) { retryCtl = null; }
         var to = setTimeout(function () { if (retryCtl) { try { retryCtl.abort(); } catch (e) {} } }, 45000);
-        var retryOpts = { key: cfg.key, model: cfg.model, messages: chatMessages(f.p, f.a), maxTokens: 1600, effort: 'low' };
+        var retryOpts = { key: cfg.key, model: cfg.model, messages: msgs(), maxTokens: 1600, effort: 'low' };
         if (retryCtl) retryOpts.signal = retryCtl.signal;
         return Groq.chat(retryOpts).then(function (r2) {
           clearTimeout(to);
@@ -2229,6 +2332,25 @@
       else if (code === 'auth') chatFail((err.text || 'المفتاح مرفوض.') , false);
       else chatFail((err && err.text) || 'مش قادر أكمل الرد.', true);
     });
+    }
+
+    if (emailHook() && wantsEmails(text)) {
+      var mailNote = chatBubble('note', 'بقرا إيميلاتك من الـwebhook…');
+      if (box && stream.parentNode === box) box.insertBefore(mailNote, stream);
+      var mailTxt = mailNote.querySelector('.mtext');
+      fetchEmails().then(function (er) {
+        if (er.ok) {
+          mailExtra = emailBlock(er.emails);
+          if (mailTxt) mailTxt.textContent = 'قريت آخر ' + er.emails.length + ' إيميل من الـwebhook';
+        } else {
+          if (mailTxt) mailTxt.textContent = 'webhook الإيميلات مش راد (' + er.text + ') — بجاوب من غير الإيميلات';
+          toast('webhook الإيميلات مش راد — بجاوب من غير الإيميلات');
+        }
+        startReply();
+      });
+    } else {
+      startReply();
+    }
   }
 
   /* ---------------- wiring ---------------- */
