@@ -18,8 +18,13 @@
     paused: { label: 'متوقف', hex: '#8a97ae', css: 'paused' }
   };
   var ACCENTS = ['#38d6b6', '#8f7df8', '#f2b544', '#59a8f5', '#ef8fb4', '#43d97f'];
+  var LOOK_KEYS = ['man', 'young', 'woman', 'youngWoman'];
+  var LOOK_LABEL = { man: 'راجل', young: 'شاب', woman: 'سيدة', youngWoman: 'شابة' };
+  var AGENT_COLORS = [0x4ad6c0, 0x5aa9ff, 0xf2b544, 0xd97cf0, 0x8ce08a, 0xff9a6b, 0x9fb0c9];
+  var AGENT_HEX = ['#4ad6c0', '#5aa9ff', '#f2b544', '#d97cf0', '#8ce08a', '#ff9a6b', '#c9d4e4'];
   var BUILD = 'v0.2.3 · 2026-12-08';
   var memOnly = false, rtTimer = null;
+  var linkDraft = [];
   var sceneMounted = false;
   function isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
 
@@ -119,6 +124,9 @@
           status: STATUS[a.status] ? a.status : (STATUS[x.status] ? x.status : 'active'),
           parentId: a.parentId || null,
           sup: !!a.sup,
+          look: LOOK_KEYS.indexOf(a.look) !== -1 ? a.look : LOOK_KEYS[(i + j) % LOOK_KEYS.length],
+          linkIds: Array.isArray(a.linkIds) ? a.linkIds.map(String).slice(0, 30) : null,
+          color: /^#[0-9a-f]{6}$/i.test(String(a.color || '')) ? String(a.color).toLowerCase() : null,
           tasks: Array.isArray(a.tasks) ? a.tasks.map(function (t, k) {
             return { id: t.id || ('t' + k + Math.random().toString(36).slice(2, 5)), text: String(t.text || ''), done: !!t.done, dep: t.dep || null };
           }) : [],
@@ -130,6 +138,7 @@
       agents.forEach(function (a) { if (a.parentId && ids.indexOf(a.parentId) === -1) a.parentId = null; });
       return {
         id: x.id || ('p' + (i + 1) + '-' + Math.random().toString(36).slice(2, 6)),
+        color: /^#[0-9a-f]{6}$/i.test(String(x.color || '')) ? String(x.color).toLowerCase() : null,
         name: x.name || 'مشروع',
         status: STATUS[x.status] ? x.status : 'active',
         agents: agents
@@ -178,11 +187,13 @@
       events: (state.events || []).slice(0, 40).map(function (e) { return { ts: e.ts, text: e.text }; }),
       projects: state.projects.map(function (p) {
         return {
-          id: p.id, name: p.name, status: p.status,
+          id: p.id, name: p.name, status: p.status, color: p.color || null,
           agents: agentsOf(p).map(function (a) {
             return {
               id: a.id, name: a.name, role: a.role, specialism: a.specialism, status: a.status,
-              parentId: a.parentId, sup: !!a.sup, kind: a.kind, tracks: a.tracks, touch: a.touch,
+              parentId: a.parentId, sup: !!a.sup, kind: a.kind, tracks: a.tracks, touch: a.touch, look: lookOf(a),
+              linkIds: Array.isArray(a.linkIds) ? a.linkIds.map(String).slice(0, 30) : null,
+              color: a.color || null,
               tasks: (a.tasks || []).map(function (t) { return { id: t.id, text: t.text, done: !!t.done }; })
             };
           })
@@ -251,6 +262,14 @@
     return 'من ' + d + ' يوم';
   }
   function accentFor(i) { return ACCENTS[i % ACCENTS.length]; }
+  function projAccent(p, i) { return (p && /^#[0-9a-f]{6}$/i.test(String(p.color || ''))) ? p.color : accentFor(i); }
+  function lookOf(a) { return (a && LOOK_KEYS.indexOf(a.look) !== -1) ? a.look : 'man'; }
+  function lookThumb(k, accent) {
+    if (!window.OfficeScene || !OfficeScene.portraitDataURL) return '';
+    var src = OfficeScene.portraitDataURL(k, accent || 0x38d6b6);
+    return src ? '<img class="look-thumb" alt="" src="' + src + '"/>' : '';
+  }
+  function avatarMode() { return !!(window.OfficeScene && OfficeScene.figureMode && OfficeScene.figureMode() === 'avatar'); }
   function roomNo(i) { return 'غرفة ' + (i + 1); }
   function byId(id) {
     for (var i = 0; i < state.projects.length; i++) if (state.projects[i].id === id) return state.projects[i];
@@ -412,6 +431,7 @@
         return '<div class="arow-wrap d' + row.depth + '">' +
           '<div class="arow' + (ui.selectedAgent === a.id ? ' is-sel' : '') + (askName ? ' is-asking' : '') + '" data-agent="' + esc(a.id) + '" role="button" tabindex="0">' +
             '<span class="dot ' + ast.css + '"></span>' +
+            (avatarMode() ? lookThumb(lookOf(a), projAccent(p, i)) : '') +
             '<span class="arow-name">' + esc(a.name) + '</span>' +
             (a.sup ? '<span class="arow-mgr" title="مدير المشروع">مدير</span>' : '') +
             (a.sup ? '<button class="arow-brief" data-brief="' + esc(a.id) + '" title="بريف المتابعة" aria-label="بريف متابعة ' + esc(a.name) + '">◈</button>' : '') +
@@ -523,10 +543,12 @@
     if (!window.OfficeScene || !sceneMounted) return;
     var rooms = state.projects.map(function (p, i) {
       var mgr = managerOf(p);
+      var ac = projAccent(p, i);
+      var acNum = typeof ac === 'string' ? parseInt(ac.replace('#', ''), 16) : ac;
       return {
-        id: p.id, status: statusOf(p), accent: accentFor(i), empty: false,
-        agents: agentsOf(p).map(function (a) {
-          return { id: a.id, status: a.status, manager: a === mgr };
+        id: p.id, status: statusOf(p), accent: acNum, empty: false,
+        agents: agentsOf(p).map(function (a, k) {
+          return { id: a.id, status: a.status, manager: a === mgr, look: lookOf(a), color: a.color ? parseInt(a.color.slice(1), 16) : null, fallbackColor: AGENT_COLORS[k % AGENT_COLORS.length] };
         })
       };
     });
@@ -764,6 +786,14 @@
         '<div class="sh-row"><span class="sh-label">حالة المشروع</span>' +
           '<select class="status-select st-' + st.css + '" id="sheetStatus">' + opts + '</select></div>' +
         '<div class="sh-row"><span class="sh-label">الغرفة</span><span class="sh-val">' + roomNo(idx) + '</span></div>' +
+        '<div class="field"><label>لون المشروع</label>' +
+          '<div class="chips color-chips" id="shColor">' +
+            '<button class="btn btn-mini color-chip' + (p.color ? '' : ' is-on') + '" type="button" data-color="">افتراضي</button>' +
+            AGENT_HEX.map(function (c) {
+              return '<button class="btn btn-mini color-chip' + (p.color === c ? ' is-on' : '') + '" type="button" data-color="' + c + '" style="background:' + c + '"></button>';
+            }).join('') +
+          '</div>' +
+          '<span class="hintline">بيتطبق على لون الغرفة والوكلاء اللي ملهاش لون خاص.</span></div>' +
       '</div>' +
       '<div class="modal-foot">' +
         '<button class="btn btn-primary" id="sheetAdd">+ وكيل في الغرفة</button>' +
@@ -774,6 +804,17 @@
       $('#sheetX', root).addEventListener('click', closeModal);
       $('#sheetClose', root).addEventListener('click', closeModal);
       $('#sheetEdit', root).addEventListener('click', function () { closeModal(); openEdit(id); });
+      var shc = $('#shColor', root);
+      if (shc) shc.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('[data-color]') : null;
+        if (!b) return;
+        var c = b.getAttribute('data-color') || '';
+        p.color = /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null;
+        save();
+        Array.prototype.forEach.call(shc.querySelectorAll('[data-color]'), function (x) { x.classList.toggle('is-on', x === b); });
+        renderAll(); syncScene();
+        toast(p.color ? 'لون المشروع اتغير' : 'رجع لون المشروع الافتراضي');
+      });
       $('#sheetAdd', root).addEventListener('click', function () {
         var mgr = managerOf(p);
         closeModal();
@@ -827,6 +868,33 @@
         (kids.length ? '<div class="sh-row"><span class="sh-label">تحته</span><span class="sh-val">' + esc(kids.map(function (k) { return k.name; }).join('، ')) + '</span></div>' : '') +
         '<div class="sh-row"><span class="sh-label">الحالة</span>' +
           '<select class="status-select st-' + ast.css + '" id="agStatus">' + opts + '</select></div>' +
+        '<div class="field"><label>الشكل</label>' +
+          '<div class="chips look-chips" id="agLook">' +
+            LOOK_KEYS.map(function (k) {
+              return '<button class="btn btn-mini look-chip' + (lookOf(a) === k ? ' is-on' : '') + '" type="button" data-look="' + k + '">' +
+                lookThumb(k, projAccent(p, indexOfId(p.id))) + '<span>' + LOOK_LABEL[k] + '</span></button>';
+            }).join('') +
+          '</div></div>' +
+        '<div class="field"><label>الوصلات المسموح له بيها</label>' +
+          (function () {
+            var ls = links();
+            if (!ls.length) return '<p class="hintline">مفيش وصلات مسجلة — ضيفها من الإعدادات ← الوصلات.</p>';
+            return '<div class="link-perms">' + ls.map(function (l) {
+              var on = agentAllowsLink(a, l);
+              return '<label class="link-perm"><input type="checkbox" data-perm="' + esc(l.id) + '"' + (on ? ' checked' : '') + '/>' +
+                '<span>' + esc(l.name || 'بدون اسم') + '</span>' +
+                (isEmailLink(l) ? '<span class="perm-tag">إيميلات</span>' : '') + '</label>';
+            }).join('') + '</div>';
+          })() +
+          '<span class="hintline">الوكيل بياخد بيانات الوصلة اللي عليها علامة بس. الإيميلات مفعّلة افتراضيًا، وأي وصلة تانية لازم تفعّلها له بنفسك.</span></div>' +
+        '<div class="field"><label>لون الوكيل</label>' +
+          '<div class="chips color-chips" id="agColor">' +
+            '<button class="btn btn-mini color-chip' + (a.color ? '' : ' is-on') + '" type="button" data-color="">افتراضي</button>' +
+            AGENT_HEX.map(function (c) {
+              return '<button class="btn btn-mini color-chip' + (a.color === c ? ' is-on' : '') + '" type="button" data-color="' + c + '" style="background:' + c + '"></button>';
+            }).join('') +
+          '</div>' +
+          '<span class="hintline">«افتراضي» = لون المشروع. اختيار لون بيدي الوكيل لون ثابت مهما كان المشروع.</span></div>' +
         '<p class="ask-line" id="agAskLine" hidden></p>' +
         (a.tracks ? '<p class="sh-note">' + esc(a.tracks) + '</p>' : '') +
         '<div class="field"><label>مسموح يلمس</label>' + touchChips(a.touch) + '</div>' +
@@ -862,6 +930,40 @@
         a.status = v;
         addEvent('حالة «' + a.name + '» بقت: ' + STATUS[v].label);
         save(); renderAll(); closeModal(); toast('تم تحديث الحالة');
+      });
+      var lookWrap = $('#agLook', root);
+      if (lookWrap) lookWrap.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('[data-look]') : null;
+        if (!b) return;
+        var k = b.getAttribute('data-look');
+        if (LOOK_KEYS.indexOf(k) === -1) return;
+        a.look = k;
+        save();
+        Array.prototype.forEach.call(lookWrap.querySelectorAll('[data-look]'), function (x) { x.classList.toggle('is-on', x === b); });
+        renderSidebar(); syncScene();
+        toast('شكل «' + a.name + '» بقى: ' + LOOK_LABEL[k]);
+      });
+      var permWrap = root.querySelector('.link-perms');
+      if (permWrap) permWrap.addEventListener('change', function (ev) {
+        var cb = ev.target;
+        if (!cb || !cb.getAttribute || !cb.getAttribute('data-perm')) return;
+        var picked = Array.prototype.map.call(permWrap.querySelectorAll('input[data-perm]'), function (x) {
+          return x.checked ? x.getAttribute('data-perm') : null;
+        }).filter(Boolean);
+        a.linkIds = picked;
+        save();
+        toast('اتحدثت وصلات «' + a.name + '»: ' + (picked.length || 'مفيش'));
+      });
+      var colorWrap = $('#agColor', root);
+      if (colorWrap) colorWrap.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('[data-color]') : null;
+        if (!b) return;
+        var c = b.getAttribute('data-color') || '';
+        a.color = /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null;
+        save();
+        Array.prototype.forEach.call(colorWrap.querySelectorAll('[data-color]'), function (x) { x.classList.toggle('is-on', x === b); });
+        syncScene();
+        toast(a.color ? ('لون «' + a.name + '» اتغير') : ('«' + a.name + '» رجع للون المشروع'));
       });
       $('#agTaskAdd', root).addEventListener('click', function () {
         var v = $('#agTaskNew', root).value.trim();
@@ -1469,6 +1571,7 @@
 
   function openSettings() {
     var cfg = Groq.cfg();
+    linkDraft = links().slice();
     var html =
       '<div class="modal-head"><h2>الإعدادات</h2><p>اسم المكتب، مفتاح التنفيذ الفعلي، ومصادر الوكيل</p></div>' +
       '<div class="st-tabs" role="tablist">' +
@@ -1501,14 +1604,9 @@
             '<span class="hintline">لو النسخة دي مش اللي متوقعها، اعمل تحديث قوي للصفحة (Ctrl+Shift+R) — المتصفح ساعات بيفضل شايل نسخة قديمة.</span></div>' +
         '</div>' +
         '<div class="st-pane" data-pane="links" hidden>' +
-          '<div class="field"><label for="stHook">رابط webhook الإيميلات (اختياري)</label>' +
-            '<div class="key-row">' +
-              '<input id="stHook" type="url" dir="ltr" value="' + esc(emailHook()) + '" placeholder="https://n8n.example.com/webhook/office-emails" autocomplete="off" spellcheck="false"/>' +
-              '<button class="btn" id="stHookTest" type="button">اختبر</button>' +
-            '</div>' +
-            '<span class="hintline">لو سجلت الرابط ده، الوكيل يبقى يقدر يقرا إيميلاتك: التطبيق بينادي الرابط من المتصفح لما تسأله عن إيميلاتك. اللي بيرجع (آخر 10 إيميلات: من، الموضوع، مقتطف، التاريخ، مقروء) بيتحط في برومبت الوكيل وبيتبعت لـ Groq مع سؤالك. الرابط بيتخزن على الجهاز ده بس ومش بيتزامن. اختبره الأول: لازم يرجع إيميلات.</span>' +
-            '<div class="test-out" id="stHookOut" hidden></div>' +
-          '</div>' +
+          '<div class="links" id="stLinks"></div>' +
+          '<div class="chips"><button class="btn" id="stLinkAdd" type="button">أضف وصلة</button></div>' +
+          '<span class="hintline">كل وصلة ليها اسم ورابط. وصلة اسمها فيه «الإيميلات» بتتبعت للوكيل كإيميلات (آخر 10: من، الموضوع، مقتطف، التاريخ، مقروء). أي وصلة تانية: لو سؤالك فيه اسمها، التطبيق بيناديها ويحط الرد الخام (أول 2500 حرف) في البرومبت. اللي بيرجع من الوصلات بيتحط في برومبت الوكيل وبيتبعت لـ Groq مع سؤالك. الوصلات بتتخزن على الجهاز ده بس ومش بتتزامن.</span>' +
         '</div>' +
         '<div class="st-pane" data-pane="sync" hidden>' +
           '<div class="field"><label for="stSync">رمز المزامنة</label>' +
@@ -1565,9 +1663,9 @@
         this.textContent = show ? 'إخفاء' : 'إظهار';
       });
       $('#stSave', root).addEventListener('click', function () {
-        var hookVal = $('#stHook', root).value.trim();
-        if (hookVal && !/^https?:\/\//i.test(hookVal)) { toast('رابط webhook الإيميلات لازم يبدأ بـ http أو https'); return; }
-        setEmailHook(hookVal);
+        var badLink = linkDraft.filter(function (l) { return String(l.url || '').trim() && !/^https?:\/\//i.test(String(l.url).trim()); })[0];
+        if (badLink) { toast('رابط وصلة «' + (badLink.name || 'بدون اسم') + '» لازم يبدأ بـ http أو https'); return; }
+        setLinks(linkDraft);
         var n = $('#stName', root).value.trim();
         if (n && n !== state.officeName) { addEvent('تم تغيير اسم المكتب لـ «' + n + '»'); state.officeName = n; }
         var typedKey = $('#stKey', root).value.trim();
@@ -1601,23 +1699,57 @@
           out.textContent = (err && err.text) || 'الاختبار فشل.';
         });
       });
-      var ht = $('#stHookTest', root);
-      if (ht) ht.addEventListener('click', function () {
-        var ho = $('#stHookOut', root);
-        var url = $('#stHook', root).value.trim();
-        ho.hidden = false; ho.className = 'test-out'; ho.textContent = 'بجرب الرابط…';
-        if (!url) { ho.className = 'test-out bad'; ho.textContent = 'مفيش رابط. سيب الخانة فاضية لو مش عايز الوكيل يقرا إيميلات.'; return; }
-        if (!/^https?:\/\//i.test(url)) { ho.className = 'test-out bad'; ho.textContent = 'الرابط لازم يبدأ بـ http أو https'; return; }
-        fetchEmails(url).then(function (r) {
-          if (r.ok) {
-            ho.className = 'test-out ok';
-            ho.textContent = 'الرابط شغال · رجع ' + r.emails.length + ' إيميل · أول واحد: ' + r.emails[0].subject + ' — من ' + r.emails[0].from;
-          } else {
-            ho.className = 'test-out bad';
-            ho.textContent = 'الرابط مش راد: ' + r.text + ' — اتأكد إن الـworkflow متفعل وإنك باستخدم Production URL.';
-          }
+      var linksBox = $('#stLinks', root);
+      function renderLinks() {
+        if (!linksBox) return;
+        if (!linkDraft.length) { linksBox.innerHTML = '<p class="hintline">مفيش وصلات مسجلة.</p>'; return; }
+        linksBox.innerHTML = linkDraft.map(function (l, i) {
+          return '<div class="link-row">' +
+            '<div class="link-top">' +
+              '<input class="link-name" data-name="' + i + '" type="text" value="' + esc(l.name) + '" placeholder="الاسم (مثال: الإيميلات)"/>' +
+              '<button class="btn btn-mini" type="button" data-del="' + i + '">امسح</button>' +
+            '</div>' +
+            '<div class="key-row">' +
+              '<input class="link-url" data-url="' + i + '" type="url" dir="ltr" value="' + esc(l.url) + '" placeholder="https://n8n.example.com/webhook/..." autocomplete="off" spellcheck="false"/>' +
+              '<button class="btn" type="button" data-test="' + i + '">اختبر</button>' +
+            '</div>' +
+            '<div class="test-out" data-out="' + i + '" hidden></div>' +
+          '</div>';
+        }).join('');
+      }
+      if (linksBox) {
+        linksBox.addEventListener('input', function (ev) {
+          var t = ev.target;
+          if (t.hasAttribute && t.hasAttribute('data-name')) { var a1 = +t.getAttribute('data-name'); if (linkDraft[a1]) linkDraft[a1].name = t.value; }
+          if (t.hasAttribute && t.hasAttribute('data-url')) { var a2 = +t.getAttribute('data-url'); if (linkDraft[a2]) linkDraft[a2].url = t.value; }
         });
+        linksBox.addEventListener('click', function (ev) {
+          var del = ev.target.closest ? ev.target.closest('[data-del]') : null;
+          if (del) { linkDraft.splice(+del.getAttribute('data-del'), 1); renderLinks(); return; }
+          var tb = ev.target.closest ? ev.target.closest('[data-test]') : null;
+          if (!tb) return;
+          var idx = +tb.getAttribute('data-test');
+          var l = linkDraft[idx];
+          var out2 = linksBox.querySelector('[data-out="' + idx + '"]');
+          if (!l) return;
+          if (out2) { out2.hidden = false; out2.className = 'test-out'; out2.textContent = 'بجرب الرابط…'; }
+          var u = String(l.url || '').trim();
+          if (!/^https?:\/\//i.test(u)) { if (out2) { out2.className = 'test-out bad'; out2.textContent = 'الرابط لازم يبدأ بـ http أو https'; } return; }
+          fetchLinkAny(u).then(function (r) {
+            if (!out2) return;
+            if (r.ok) { out2.className = 'test-out ok'; out2.textContent = 'شغالة · رجّعت ' + r.count + ' عنصر'; }
+            else { out2.className = 'test-out bad'; out2.textContent = 'مش رادة: ' + r.text + ' — اتأكد إن الـworkflow متفعل وإنك باستخدم Production URL.'; }
+          });
+        });
+      }
+      var addLink = $('#stLinkAdd', root);
+      if (addLink) addLink.addEventListener('click', function () {
+        linkDraft.push({ id: 'l' + Date.now().toString(36), name: '', url: '' });
+        renderLinks();
+        var last = linksBox ? linksBox.querySelector('.link-name[data-name="' + (linkDraft.length - 1) + '"]') : null;
+        if (last) last.focus();
       });
+      renderLinks();
       var kcc = $('#stKeyCloudClear', root);
       if (kcc) kcc.addEventListener('click', function () {
         state.keyEnc = null;
@@ -1904,17 +2036,61 @@
     ].filter(Boolean).join('\n');
   }
 
-  /* ---------------- emails via an n8n webhook (optional, stored on this device only) ---------------- */
-  var HOOK_STORE = 'msb-email-hook-v1';
-  function emailHook() {
-    try { return String(localStorage.getItem(HOOK_STORE) || '').trim(); } catch (e) { return ''; }
+  /* ---------------- webhook links (stored on this device only) ---------------- */
+  var LINKS_STORE = 'msb-links-v1';
+  var LINKS_OLD = 'msb-email-hook-v1';
+  function links() {
+    var arr = null;
+    try { var raw = localStorage.getItem(LINKS_STORE); if (raw) arr = JSON.parse(raw); } catch (e) { arr = null; }
+    if (!Array.isArray(arr)) {
+      arr = [];
+      var old = '';
+      try { old = String(localStorage.getItem(LINKS_OLD) || '').trim(); } catch (e) {}
+      if (old) arr.push({ id: 'l1', name: 'الإيميلات', url: old });
+    }
+    return arr.filter(function (l) { return l && String(l.url || '').trim(); }).map(function (l, i) {
+      return { id: String(l.id || ('l' + (i + 1))), name: String(l.name || ''), url: String(l.url || '').trim() };
+    });
   }
-  function setEmailHook(u) {
-    u = String(u || '').trim();
-    try { if (u) localStorage.setItem(HOOK_STORE, u); else localStorage.removeItem(HOOK_STORE); } catch (e) {}
+  function setLinks(arr) {
+    var clean = (arr || []).filter(function (l) { return l && String(l.url || '').trim(); }).map(function (l, i) {
+      return {
+        id: String(l.id || ('l' + (i + 1) + Math.random().toString(36).slice(2, 5))),
+        name: String(l.name || '').trim(),
+        url: String(l.url || '').trim()
+      };
+    });
+    try { localStorage.setItem(LINKS_STORE, JSON.stringify(clean)); localStorage.removeItem(LINKS_OLD); } catch (e) {}
+    return clean;
   }
+  function isEmailLink(l) { return /ايميل|إيميل|بريد|وارد|mail|gmail|email/i.test(String((l && l.name) || '')); }
+  function emailLink() {
+    var ls = links();
+    for (var i = 0; i < ls.length; i++) if (isEmailLink(ls[i])) return ls[i];
+    return null;
+  }
+  function emailHook() { var l = emailLink(); return l ? l.url : ''; }
+  function agentAllowsLink(a, link) {
+    if (!link) return false;
+    var ids = (a && Array.isArray(a.linkIds)) ? a.linkIds : null;
+    if (ids) return ids.indexOf(link.id) !== -1;
+    return isEmailLink(link);
+  }
+
   var EMAIL_WORDS = /(ايميل|إيميل|بريد|وارد|inbox|email|e-mail|gmail)/i;
   function wantsEmails(t) { return EMAIL_WORDS.test(String(t || '')); }
+
+  function linksWanted(text) {
+    var t = String(text || '');
+    var low = t.toLowerCase();
+    var out = [];
+    links().forEach(function (l) {
+      var name = String(l.name || '').trim();
+      var hit = isEmailLink(l) ? wantsEmails(t) : (name.length > 1 && low.indexOf(name.toLowerCase()) !== -1);
+      if (hit) out.push({ link: l, kind: isEmailLink(l) ? 'email' : 'raw' });
+    });
+    return out;
+  }
 
   function normEmails(j) {
     var arr = Array.isArray(j) ? j : ((j && (j.emails || j.items || j.data || j.messages || j.result)) || []);
@@ -1934,9 +2110,20 @@
     }).filter(function (m) { return m.from || m.subject; });
   }
 
-  function fetchEmails(url) {
-    url = url || emailHook();
-    if (!url) return Promise.resolve({ ok: false, code: 'nohook', text: 'مفيش رابط webhook متسجل' });
+  function countItems(data) {
+    if (Array.isArray(data)) return data.length;
+    if (data && typeof data === 'object') {
+      if (typeof data.count === 'number') return data.count;
+      var keys = ['emails', 'invoices', 'items', 'data', 'results', 'messages', 'rows'];
+      for (var i = 0; i < keys.length; i++) if (Array.isArray(data[keys[i]])) return data[keys[i]].length;
+      return 1;
+    }
+    return 0;
+  }
+
+  function fetchRaw(url) {
+    url = String(url || '').trim();
+    if (!url) return Promise.resolve({ ok: false, code: 'nourl', text: 'مفيش رابط' });
     var ctl = null;
     try { ctl = new AbortController(); } catch (e) { ctl = null; }
     var to = setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) {} } }, 15000);
@@ -1945,11 +2132,9 @@
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.json();
       })
-      .then(function (j) {
+      .then(function (data) {
         clearTimeout(to);
-        var emails = normEmails(j);
-        if (!emails.length) return { ok: false, code: 'empty', text: 'الرابط رد بس من غير إيميلات' };
-        return { ok: true, emails: emails };
+        return { ok: true, data: data };
       })
       .catch(function (e) {
         clearTimeout(to);
@@ -1957,16 +2142,43 @@
         return { ok: false, code: 'net', text: why };
       });
   }
+  function fetchEmails(url) {
+    url = url || emailHook();
+    if (!url) return Promise.resolve({ ok: false, code: 'nohook', text: 'مفيش وصلة إيميلات متسجلة' });
+    return fetchRaw(url).then(function (r) {
+      if (!r.ok) return r;
+      var emails = normEmails(r.data);
+      if (!emails.length) return { ok: false, code: 'empty', text: 'الرابط رد بس من غير إيميلات' };
+      return { ok: true, emails: emails, count: emails.length, data: r.data };
+    });
+  }
+  function fetchLinkAny(url) {
+    return fetchRaw(url).then(function (r) {
+      if (!r.ok) return r;
+      return { ok: true, data: r.data, count: countItems(r.data) };
+    });
+  }
 
   function emailBlock(emails) {
     return [
-      'إيميلات المستخدم الحقيقية دلوقتي (جاية من webhook الإيميلات اللي هو ظبطه — دي بيانات حقيقية، مش تخمين):',
+      'إيميلات المستخدم الحقيقية دلوقتي (جاية من وصلة «الإيميلات» اللي هو ظبطها — دي بيانات حقيقية، مش تخمين):',
       emails.map(function (m, i) {
         return (i + 1) + ') من: ' + (m.from || '—') + ' · الموضوع: ' + (m.subject || '—') +
           ' · ' + (m.date || '—') + ' · ' + (m.unread ? 'غير مقروء' : 'مقروء') +
           '\n   مقتطف: ' + (m.snippet || '—');
       }).join('\n'),
       'استخدم الإيميلات دي لو السؤال عنها. متألفش إيميل ولا مرسل ولا رقم مش موجود في اللستة، ولو اللي مطلوب مش موجود فيها قول كده.'
+    ].join('\n');
+  }
+
+  function rawBlock(name, data) {
+    var str = '';
+    try { str = JSON.stringify(data); } catch (e) { str = String(data); }
+    if (str.length > 2500) str = str.slice(0, 2500) + ' …';
+    return [
+      'بيانات من وصلة «' + name + '» (راجعة من webhook المستخدم — بيانات حقيقية، مش تخمين):',
+      str,
+      'استخدمها لو السؤال عنها. متألفش أرقام ولا عناصر مش موجودة فيها، ولو اللي مطلوب مش موجود قول كده.'
     ].join('\n');
   }
 
@@ -2121,8 +2333,9 @@
       'ملاحظة: السؤال جاي من وكيل تاني في نفس المكتب («' + f.a.name + '» من مشروع «' + f.p.name + '»). ' +
       'رد من بريفك وبياناتك بس، مختصر ومباشر، ومن غير أي سطر [[ASK]]. ' +
       'متعيدش السؤال في ردك ولا تنقل كلام الوكيل التاني، اكتب الإجابة بس. لو مش من اختصاصك قول كده.';
-    var mailP = (emailHook() && wantsEmails(q))
-      ? fetchEmails().then(function (er) { return er.ok ? ('\n\n' + emailBlock(er.emails)) : ''; })
+    var askMailLink = emailLink();
+    var mailP = (askMailLink && wantsEmails(q) && agentAllowsLink(t.a, askMailLink))
+      ? fetchEmails(askMailLink.url).then(function (er) { return er.ok ? ('\n\n' + emailBlock(er.emails)) : ''; })
       : Promise.resolve('');
     mailP.then(function (mailExtra) {
     var sys = chatBrief(t.p, t.a) + sysTail + mailExtra;
@@ -2367,18 +2580,26 @@
     });
     }
 
-    if (emailHook() && wantsEmails(text)) {
-      var mailNote = chatBubble('note', 'بقرا إيميلاتك من الـwebhook…');
+    var wanted = linksWanted(text).filter(function (w) { return agentAllowsLink(f.a, w.link); });
+    if (wanted.length) {
+      var mailNote = chatBubble('note', 'بقرا الوصلات…');
       if (box && stream.parentNode === box) box.insertBefore(mailNote, stream);
       var mailTxt = mailNote.querySelector('.mtext');
-      fetchEmails().then(function (er) {
-        if (er.ok) {
-          mailExtra = emailBlock(er.emails);
-          if (mailTxt) mailTxt.textContent = 'قريت آخر ' + er.emails.length + ' إيميل من الـwebhook';
-        } else {
-          if (mailTxt) mailTxt.textContent = 'webhook الإيميلات مش راد (' + er.text + ') — بجاوب من غير الإيميلات';
-          toast('webhook الإيميلات مش راد — بجاوب من غير الإيميلات');
+      Promise.all(wanted.map(function (w) {
+        return (w.kind === 'email' ? fetchEmails(w.link.url) : fetchLinkAny(w.link.url)).then(function (r) { return { w: w, r: r }; });
+      })).then(function (rows) {
+        var blocks = [], good = [], bad = [];
+        rows.forEach(function (x) {
+          if (!x.r.ok) { bad.push((x.w.link.name || 'وصلة') + ': ' + x.r.text); return; }
+          blocks.push(x.w.kind === 'email' ? emailBlock(x.r.emails) : rawBlock(x.w.link.name || 'وصلة', x.r.data));
+          good.push((x.w.link.name || 'وصلة') + ' (' + x.r.count + ')');
+        });
+        mailExtra = blocks.join('\n\n');
+        if (mailTxt) {
+          mailTxt.textContent = (good.length ? 'قريت: ' + good.join(' · ') : 'مفيش وصلة رادة') +
+            (bad.length ? ' — مش راد: ' + bad.join(' · ') : '');
         }
+        if (bad.length) toast('فيه وصلة مش رادة — بجاوب من غيرها');
         startReply();
       });
     } else {
@@ -2559,7 +2780,11 @@
       }
     }
     renderAll();
-    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload, sceneFallback: showSceneFallback, checkScene: checkScene, adoptCloudKey: adoptCloudKey, openSettings: openSettings, openOwner: openOwner, openMeetings: openMeetings, tickMeetings: tickMeetings, startMeeting: startMeeting, openMinutes: openMinutes, openBrief: openBrief, briefRoster: briefRoster, ensureManagers: ensureManagers };
+    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload, sceneFallback: showSceneFallback, checkScene: checkScene, adoptCloudKey: adoptCloudKey, openSettings: openSettings, openOwner: openOwner, openMeetings: openMeetings, tickMeetings: tickMeetings, startMeeting: startMeeting, openMinutes: openMinutes, openBrief: openBrief, briefRoster: briefRoster, ensureManagers: ensureManagers,
+      setLook: function (m) {
+        if (!window.OfficeScene || !OfficeScene.setFigureMode) return '';
+        OfficeScene.setFigureMode(m); syncScene(); renderSidebar(); return OfficeScene.figureMode();
+      } };
     window.__office.state = state;
     setInterval(function () { renderEvents(); }, 60000);
   }
