@@ -9,6 +9,7 @@
     });
   };
 
+  var CHAT_ICON = '<svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M20.5 11.6a7.7 7.7 0 0 1-7.7 7.7H9l-4.2 3v-4.4a7.7 7.7 0 0 1 8-11.7 7.7 7.7 0 0 1 7.7 5.4z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>';
   var STORE_KEY = 'msb-office-v1';
   var STATUS = {
     active: { label: 'شغال', hex: '#38d6b6', css: 'active' },
@@ -21,37 +22,60 @@
   function isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
 
   /* ---------------- seed ---------------- */
+  function mkAgent(id, name, role, spec, tracks, touch, status, parentId, kind, tasks) {
+    return {
+      id: id, name: name, role: role, specialism: spec, tracks: tracks, touch: touch || [],
+      status: status || 'active', parentId: parentId || null, kind: kind || 'view',
+      tasks: tasks || [], results: []
+    };
+  }
   function seed() {
     var now = Date.now();
     return {
-      v: 1,
+      v: 2,
       officeName: 'Mohamed Saied Businesses',
       projects: [
-        { id: 'p1', name: 'منصة جامعة', status: 'active',
-          agent: { name: 'وكيل التحصيلات', role: 'متابعة التحصيلات والمدفوعات',
-            tracks: 'حالة تحصيل الرسوم لكل دفعة، المتأخرات، وتقارير الوصول',
-            touch: ['تقارير التحصيل', 'كشف المدفوعات', 'حالة الطلاب'] } },
-        { id: 'p2', name: 'Cost Control ERP', status: 'active',
-          agent: { name: 'وكيل المخزن والتكاليف', role: 'متابعة المخزن والتكاليف',
-            tracks: 'حركة المخزن، فروق التكاليف، والأصناف اللي قربت تخلص',
-            touch: ['حركة المخزن', 'فروق التكاليف', 'تنبيهات الأصناف'] } },
-        { id: 'p3', name: 'كورس Python', status: 'waiting',
-          agent: { name: 'وكيل المذاكرة', role: 'تنظيم خطة المذاكرة',
-            tracks: 'خطة الدروس، الواجبات المتأخرة، ومواعيد المراجعة',
-            touch: ['خطة الدروس', 'الواجبات', 'ملاحظات المراجعة'] } },
-        { id: 'p4', name: 'البريفنج اليومي', status: 'done',
-          agent: { name: 'وكيل البريفنج', role: 'تجميع البريفنج اليومي',
-            tracks: 'ملخص اليوم: المهام، المواعيد، والناقص',
-            touch: ['ملخص اليوم', 'المواعيد', 'المهام المفتوحة'] } }
+        { id: 'p1', name: 'منصة جامعة', status: 'active', agents: [
+          mkAgent('a1', 'وكيل التحصيلات', 'مدير المشروع', 'التحصيلات والمدفوعات',
+            'حالة تحصيل الرسوم لكل دفعة، المتأخرات، وتقارير الوصول',
+            ['تقارير التحصيل', 'كشف المدفوعات', 'حالة الطلاب'], 'active', null, 'view',
+            [{ id: 't1', text: 'متابعة دفعة يونيو المتأخرة', done: false }, { id: 't2', text: 'تقرير وصول الأسبوع', done: true }]),
+          mkAgent('a1s1', 'وكيل المدفوعات', 'متخصص', 'تسوية المدفوعات',
+            'تسوية دفعات الطلاب ومطابقة الإيصالات مع كشف البنك',
+            ['كشف المدفوعات', 'الإيصالات'], 'active', 'a1', 'view',
+            [{ id: 't3', text: 'مطابقة إيصالات 14 دفعة', done: false }]),
+          mkAgent('a1s2', 'وكيل التقارير', 'متخصص', 'تقارير الوصول',
+            'تجهيز تقرير وصول أسبوعي للمشرفين',
+            ['تقارير التحصيل'], 'waiting', 'a1', 'view',
+            [{ id: 't4', text: 'تجهيز تقرير الجمعة', done: false }])
+        ] },
+        { id: 'p2', name: 'Cost Control ERP', status: 'active', agents: [
+          mkAgent('a2', 'وكيل المخزن والتكاليف', 'مدير المشروع', 'المخزن والتكاليف',
+            'حركة المخزن، فروق التكاليف، والأصناف اللي قربت تخلص',
+            ['حركة المخزن', 'فروق التكاليف', 'تنبيهات الأصناف'], 'active')
+        ] },
+        { id: 'p3', name: 'كورس Python', status: 'waiting', agents: [
+          mkAgent('a3', 'وكيل المذاكرة', 'مدير المشروع', 'خطة المذاكرة',
+            'خطة الدروس، الواجبات المتأخرة، ومواعيد المراجعة',
+            ['خطة الدروس', 'الواجبات', 'ملاحظات المراجعة'], 'waiting')
+        ] },
+        { id: 'p4', name: 'البريفنج اليومي', status: 'done', agents: [
+          mkAgent('a4', 'وكيل البريفنج', 'مدير المشروع', 'البريفنج اليومي',
+            'ملخص اليوم: المهام، المواعيد، والناقص',
+            ['ملخص اليوم', 'المواعيد', 'المهام المفتوحة'], 'done')
+        ] }
       ],
       pending: {
         projectName: 'مصاريف الفندق',
         agentName: 'وكيل مراجعة المصاريف',
-        role: 'مراجع مصاريف',
+        role: 'مدير المشروع',
+        specialism: 'مراجعة مصاريف',
         kind: 'expenses',
+        parentName: null,
         tracks: 'مصاريف الفندق، الفواتير المرفقة، وفروق الحساب',
         touch: ['فواتير الفندق', 'كشف المصاريف', 'فروق الحساب']
       },
+      chats: {},
       events: [
         { ts: now - 4 * 60000, text: 'وكيل البريفنج خلّص ملخص اليوم' },
         { ts: now - 42 * 60000, text: 'وكيل المخزن والتكاليف حدّث حالة الأصناف' },
@@ -75,31 +99,116 @@
     return normalize(seed());
   }
   function normalize(p) {
-    p.v = 1;
+    p.v = 2;
     p.officeName = p.officeName || 'Mohamed Saied Businesses';
     p.projects = (p.projects || []).map(function (x, i) {
+      var raw = Array.isArray(x.agents) ? x.agents : (x.agent ? [x.agent] : []);
+      var agents = raw.map(function (a, j) {
+        a = a || {};
+        return {
+          id: a.id || ('a' + (i + 1) + 'x' + j + Math.random().toString(36).slice(2, 5)),
+          name: a.name || 'وكيل',
+          role: a.role || (j === 0 ? 'مدير المشروع' : 'متخصص'),
+          specialism: a.specialism || a.role || '',
+          tracks: a.tracks || '',
+          touch: Array.isArray(a.touch) ? a.touch : [],
+          kind: a.kind === 'expenses' ? 'expenses' : 'view',
+          status: STATUS[a.status] ? a.status : (STATUS[x.status] ? x.status : 'active'),
+          parentId: a.parentId || null,
+          tasks: Array.isArray(a.tasks) ? a.tasks.map(function (t, k) {
+            return { id: t.id || ('t' + k + Math.random().toString(36).slice(2, 5)), text: String(t.text || ''), done: !!t.done };
+          }) : [],
+          results: Array.isArray(a.results) ? a.results.slice(0, 20) : []
+        };
+      });
+      if (agents.length && !agents.some(function (a) { return !a.parentId; })) agents[0].parentId = null;
+      var ids = agents.map(function (a) { return a.id; });
+      agents.forEach(function (a) { if (a.parentId && ids.indexOf(a.parentId) === -1) a.parentId = null; });
       return {
-        id: x.id || 'p' + (i + 1) + '-' + Math.random().toString(36).slice(2, 6),
+        id: x.id || ('p' + (i + 1) + '-' + Math.random().toString(36).slice(2, 6)),
         name: x.name || 'مشروع',
         status: STATUS[x.status] ? x.status : 'active',
-        agent: x.agent ? {
-          name: x.agent.name || 'وكيل',
-          role: x.agent.role || '',
-          tracks: x.agent.tracks || '',
-          touch: Array.isArray(x.agent.touch) ? x.agent.touch : [],
-          kind: x.agent.kind === 'expenses' ? 'expenses' : 'view'
-        } : null
+        agents: agents
       };
     });
     p.events = Array.isArray(p.events) ? p.events.slice(0, 40) : [];
     p.pending = p.pending || null;
     p.mode = p.mode === 'run' ? 'run' : 'view';
-    p.runs = (p.runs && typeof p.runs === 'object') ? p.runs : {};
+
+    // results used to be keyed by project id; move them onto the agent that owns them
+    var oldRuns = (p.runs && typeof p.runs === 'object') ? p.runs : {};
+    var agentIds = {};
+    p.projects.forEach(function (pr) { pr.agents.forEach(function (a) { agentIds[a.id] = true; }); });
+    var runs = {};
+    Object.keys(oldRuns).forEach(function (k) {
+      if (agentIds[k]) { runs[k] = oldRuns[k]; return; }
+      var pr = null;
+      for (var i = 0; i < p.projects.length; i++) if (p.projects[i].id === k) pr = p.projects[i];
+      if (!pr) return;
+      var owner = pr.agents.filter(function (a) { return a.kind === 'expenses'; })[0] || pr.agents[0];
+      if (owner) runs[owner.id] = oldRuns[k];
+    });
+    p.runs = runs;
+
+    var chats = (p.chats && typeof p.chats === 'object') ? p.chats : {};
+    Object.keys(chats).forEach(function (k) {
+      if (!agentIds[k] || !Array.isArray(chats[k])) { delete chats[k]; return; }
+      chats[k] = chats[k].slice(-60).map(function (m) {
+        return { role: m.role === 'assistant' ? 'assistant' : 'user', text: String(m.text || '').slice(0, 4000), at: m.at || Date.now() };
+      });
+    });
+    p.chats = chats;
+    p.savedAt = typeof p.savedAt === 'number' ? p.savedAt : 0;
     return p;
   }
+  /* Only structure + task data ever leaves for the cloud: no key, no results,
+     no extracts, no filenames, no chat. */
+  function syncPayload() {
+    return {
+      v: 2,
+      officeName: state.officeName,
+      savedAt: state.savedAt || Date.now(),
+      pending: state.pending || null,
+      events: (state.events || []).slice(0, 40).map(function (e) { return { ts: e.ts, text: e.text }; }),
+      projects: state.projects.map(function (p) {
+        return {
+          id: p.id, name: p.name, status: p.status,
+          agents: agentsOf(p).map(function (a) {
+            return {
+              id: a.id, name: a.name, role: a.role, specialism: a.specialism, status: a.status,
+              parentId: a.parentId, kind: a.kind, tracks: a.tracks, touch: a.touch,
+              tasks: (a.tasks || []).map(function (t) { return { id: t.id, text: t.text, done: !!t.done }; })
+            };
+          })
+        };
+      })
+    };
+  }
+
   function save() {
+    state.savedAt = Date.now();
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
     catch (e) { memOnly = true; }
+    if (window.Sync) { try { Sync.push(syncPayload()); } catch (e) {} }
+  }
+
+  function syncLabel() {
+    var st = window.Sync ? Sync.status() : 'off';
+    if (!window.Sync || !Sync.hasSecret()) return 'مش مفعّل';
+    if (st === 'ok') return 'متزامن';
+    if (st === 'saving') return 'بيزامن…';
+    return 'غير متزامن';
+  }
+  function renderSync() {
+    var chip = $('#syncChip');
+    if (!chip) return;
+    if (!window.Sync || !Sync.hasSecret()) { chip.hidden = true; return; }
+    var st = Sync.status();
+    chip.hidden = st === 'ok';
+    chip.textContent = st === 'saving' ? 'بيزامن…' : 'غير متزامن';
+    chip.classList.toggle('is-bad', st !== 'saving');
+    var lab = $('#stSyncState');
+    if (lab) lab.textContent = syncLabel() + (Sync.lastOk() ? ' · آخر مزامنة ' + hhmm(Sync.lastOk()) : '');
   }
   function addEvent(text) {
     state.events.unshift({ ts: Date.now(), text: text });
@@ -126,6 +235,64 @@
     for (var i = 0; i < state.projects.length; i++) if (state.projects[i].id === id) return i;
     return -1;
   }
+  function agentsOf(p) { return (p && p.agents) || []; }
+  function managerOf(p) {
+    var l = agentsOf(p), i;
+    for (i = 0; i < l.length; i++) if (!l[i].parentId) return l[i];
+    return l[0] || null;
+  }
+  function agentById(p, id) {
+    var l = agentsOf(p), i;
+    for (i = 0; i < l.length; i++) if (l[i].id === id) return l[i];
+    return null;
+  }
+  function findAgent(id) {
+    for (var i = 0; i < state.projects.length; i++) {
+      var a = agentById(state.projects[i], id);
+      if (a) return { p: state.projects[i], a: a };
+    }
+    return null;
+  }
+  function depthOf(p, a) {
+    var d = 0, cur = a, guard = 0;
+    while (cur && cur.parentId && guard++ < 12) { cur = agentById(p, cur.parentId); if (cur) d++; }
+    return d;
+  }
+  function treeOf(p) {
+    var list = agentsOf(p), out = [], seen = {};
+    var roots = list.filter(function (a) { return !a.parentId; });
+    if (!roots.length && list.length) roots = [list[0]];
+    function walk(a, depth) {
+      if (seen[a.id]) return;
+      seen[a.id] = true;
+      out.push({ a: a, depth: depth });
+      list.filter(function (c) { return c.parentId === a.id; }).forEach(function (c) { walk(c, depth + 1); });
+    }
+    roots.forEach(function (r) { walk(r, 0); });
+    list.forEach(function (a) { if (!seen[a.id]) { seen[a.id] = true; out.push({ a: a, depth: 0 }); } });
+    return out;
+  }
+  function parentNameOf(p, a) {
+    var par = a && a.parentId ? agentById(p, a.parentId) : null;
+    return par ? par.name : null;
+  }
+  function agentRun(a) { return (state.runs && state.runs[a.id]) || null; }
+  function projectRun(p) {
+    var best = null;
+    agentsOf(p).forEach(function (a) {
+      var r = agentRun(a);
+      if (r && (!best || r.at > best.at)) best = { a: a, at: r.at };
+    });
+    return best;
+  }
+  function isExpenses(a) { return !!(a && a.kind === 'expenses'); }
+  function statusOf(p) { return STATUS[p.status] ? p.status : 'active'; }
+  function chatOf(a) {
+    state.chats = state.chats || {};
+    if (!Array.isArray(state.chats[a.id])) state.chats[a.id] = [];
+    return state.chats[a.id];
+  }
+
   function toast(msg) {
     var root = $('#toastRoot');
     var el = document.createElement('div');
@@ -150,16 +317,18 @@
   function matches(p) {
     var q = ui.search.trim().toLowerCase();
     if (!q) return true;
-    var hay = (p.name + ' ' + (p.agent ? p.agent.name + ' ' + p.agent.role : '')).toLowerCase();
-    return hay.indexOf(q) !== -1;
+    var hay = p.name + ' ' + agentsOf(p).map(function (a) {
+      return a.name + ' ' + (a.role || '') + ' ' + (a.specialism || '');
+    }).join(' ');
+    return hay.toLowerCase().indexOf(q) !== -1;
   }
 
-  function projActions(p) {
-    if (!isExpenses(p)) return '';
-    var run = runOf(p);
+  function agentActions(a) {
+    if (!isExpenses(a)) return '';
+    var run = agentRun(a);
     var out = '';
-    if (state.mode === 'run') out += '<button class="btn btn-mini btn-primary" data-upload="' + esc(p.id) + '">ارفع ملف المصاريف</button>';
-    if (run) out += '<button class="btn btn-mini" data-result="' + esc(p.id) + '">النتيجة · ' + esc(hhmm(run.at)) + '</button>';
+    if (state.mode === 'run') out += '<button class="btn btn-mini btn-primary" data-upload="' + esc(a.id) + '">ارفع ملف المصاريف</button>';
+    if (run) out += '<button class="btn btn-mini" data-result="' + esc(a.id) + '">النتيجة · ' + esc(hhmm(run.at)) + '</button>';
     return out ? '<div class="proj-acts">' + out + '</div>' : '';
   }
 
@@ -168,25 +337,39 @@
     var q = ui.search.trim();
     var html = '';
     state.projects.forEach(function (p, i) {
-      var st = STATUS[p.status];
+      var st = STATUS[statusOf(p)];
       var hit = matches(p);
       var cls = 'proj' + (ui.selected === p.id ? ' is-selected' : '') + (q && !hit ? ' is-dim' : '');
+      var tree = treeOf(p);
+      var opts = Object.keys(STATUS).map(function (k) {
+        return '<option value="' + k + '"' + (k === statusOf(p) ? ' selected' : '') + '>' + STATUS[k].label + '</option>';
+      }).join('');
+      var rows = tree.map(function (row) {
+        var a = row.a, ast = STATUS[a.status] || STATUS.active;
+        var run = agentRun(a);
+        return '<div class="arow-wrap d' + row.depth + '">' +
+          '<div class="arow' + (ui.selectedAgent === a.id ? ' is-sel' : '') + '" data-agent="' + esc(a.id) + '" role="button" tabindex="0">' +
+            '<span class="dot ' + ast.css + '"></span>' +
+            '<span class="arow-name">' + esc(a.name) + '</span>' +
+            '<span class="arow-role">' + esc(a.specialism || a.role || '') + '</span>' +
+            (run ? '<span class="arow-run" title="فيه نتيجة محفوظة">✓</span>' : '') +
+            '<button class="arow-chat" data-chat="' + esc(a.id) + '" title="شات الوكيل" aria-label="شات ' + esc(a.name) + '">' + CHAT_ICON + '</button>' +
+          '</div>' + agentActions(a) +
+        '</div>';
+      }).join('');
       html += '<div class="' + cls + '" data-id="' + esc(p.id) + '" role="button" tabindex="0">' +
         '<div class="proj-top">' +
           '<span class="dot ' + st.css + '"></span>' +
           '<h3>' + esc(p.name) + '</h3>' +
           '<button class="proj-edit" data-edit="' + esc(p.id) + '" title="تعديل" aria-label="تعديل ' + esc(p.name) + '">✎</button>' +
         '</div>' +
-        '<div class="proj-agent">' + esc(p.agent ? p.agent.name : 'بدون وكيل — اضغط + وكيل جديد') + '</div>' +
         '<div class="proj-meta">' +
-          '<select class="status-select st-' + st.css + '" data-status="' + esc(p.id) + '" aria-label="حالة ' + esc(p.name) + '">' +
-            Object.keys(STATUS).map(function (k) {
-              return '<option value="' + k + '"' + (k === p.status ? ' selected' : '') + '>' + STATUS[k].label + '</option>';
-            }).join('') +
-          '</select>' +
+          '<select class="status-select st-' + st.css + '" data-status="' + esc(p.id) + '" aria-label="حالة ' + esc(p.name) + '">' + opts + '</select>' +
           '<span class="proj-room">' + roomNo(i) + '</span>' +
+          '<span class="proj-agents">' + agentsOf(p).length + ' وكيل</span>' +
         '</div>' +
-        projActions(p) +
+        (rows ? '<div class="agent-rows">' + rows + '</div>'
+              : '<div class="proj-agent">بدون وكيل — اضغط + وكيل جديد</div>') +
       '</div>';
     });
     list.innerHTML = html || '<p style="color:#5f6c85;font-size:12px;padding:6px 4px">مفيش مشاريع مطابقة.</p>';
@@ -229,16 +412,25 @@
     }
     var map = {};
     state.projects.forEach(function (p, i) {
-      var st = STATUS[p.status];
+      var st = STATUS[statusOf(p)];
+      var mgr = managerOf(p);
+      var n = agentsOf(p).length;
       var el = document.createElement('div');
       el.className = 'card' + (ui.selected === p.id ? ' is-selected' : '') + (ui.search.trim() && !matches(p) ? ' is-dim' : '');
       el.dataset.id = p.id;
       el.innerHTML =
         '<div class="card-title"><span class="dot ' + st.css + '"></span><span>' + esc(p.name) + '</span>' +
-        (runOf(p) ? '<span class="card-run" title="مراجعة جاهزة">✓</span>' : '') + '</div>' +
-        '<div class="card-meta"><span class="card-agent">' + esc(p.agent ? p.agent.name : 'بدون وكيل') + '</span>' +
+        (projectRun(p) ? '<span class="card-run" title="فيه نتيجة محفوظة">✓</span>' : '') +
+        (mgr ? '<button class="card-chat" data-chat="' + esc(mgr.id) + '" title="شات الوكيل" aria-label="شات">' + CHAT_ICON + '</button>' : '') +
+        '</div>' +
+        '<div class="card-meta"><span class="card-agent">' +
+          esc(mgr ? (n > 1 ? mgr.name + ' +' + (n - 1) : mgr.name) : 'بدون وكيل') + '</span>' +
         '<span class="card-st" style="color:' + st.hex + '">' + st.label + '</span></div>';
-      el.addEventListener('click', function () { select(p.id); });
+      el.addEventListener('click', function (ev) {
+        var c = ev.target.closest('[data-chat]');
+        if (c) { ev.stopPropagation(); openChat(c.getAttribute('data-chat')); return; }
+        select(p.id);
+      });
       layer.appendChild(el);
       map[p.id] = el;
     });
@@ -265,7 +457,13 @@
   function syncScene() {
     if (!window.OfficeScene) return;
     var rooms = state.projects.map(function (p, i) {
-      return { id: p.id, status: p.status, accent: accentFor(i), empty: false };
+      var mgr = managerOf(p);
+      return {
+        id: p.id, status: statusOf(p), accent: accentFor(i), empty: false,
+        agents: agentsOf(p).map(function (a) {
+          return { id: a.id, status: a.status, manager: a === mgr };
+        })
+      };
     });
     rooms.push({ id: 'empty-0', empty: true }, { id: 'empty-1', empty: true });
     OfficeScene.setRooms(rooms);
@@ -311,13 +509,26 @@
 
   var ROLE_SUGGESTIONS = ['وكيل التحصيلات', 'وكيل المخزن والتكاليف', 'وكيل المذاكرة', 'وكيل البريفنج', 'مراجع مصاريف'];
 
+  function parentOptions(p, selected) {
+    var out = '<option value=""' + (!selected ? ' selected' : '') + '>مدير المشروع — فوق الكل (مفيش وكيل فوقه)</option>';
+    if (!p) return out;
+    treeOf(p).forEach(function (row) {
+      var a = row.a;
+      out += '<option value="' + esc(a.id) + '"' + (selected === a.id ? ' selected' : '') + '>' +
+        new Array(row.depth + 1).join('\u00a0\u00a0\u00a0') + 'تحت: ' + esc(a.name) +
+        (a.specialism ? ' · ' + esc(a.specialism) : '') + '</option>';
+    });
+    return out;
+  }
+
   function openApproval(prefill) {
     var pf = prefill || {};
     var options = state.projects.map(function (p, i) {
       return '<option value="' + esc(p.id) + '"' + (p.name === pf.projectName ? ' selected' : '') + '>' +
-        roomNo(i) + ' — ' + esc(p.name) + (p.agent ? ' (فيها وكيل)' : '') + '</option>';
+        roomNo(i) + ' — ' + esc(p.name) + ' (' + agentsOf(p).length + ' وكيل)</option>';
     }).join('');
-    var isNew = !pf.projectName || !state.projects.some(function (p) { return p.name === pf.projectName; });
+    var matched = state.projects.filter(function (p) { return p.name === pf.projectName; })[0] || null;
+    var isNew = !matched;
 
     var html =
       '<div class="modal-head">' +
@@ -327,33 +538,41 @@
       '<div class="modal-body">' +
         '<div class="field">' +
           '<label for="apProject">المشروع</label>' +
-          '<select id="apProject"><option value="__new" selected>+ مشروع جديد (غرفة فاضية)</option>' + options + '</select>' +
+          '<select id="apProject"><option value="__new"' + (isNew ? ' selected' : '') + '>+ مشروع جديد (غرفة فاضية)</option>' + options + '</select>' +
         '</div>' +
         '<div class="field" id="apNewNameWrap">' +
           '<label for="apNewName">اسم المشروع الجديد</label>' +
           '<input id="apNewName" type="text" value="' + esc(isNew ? (pf.projectName || '') : '') + '" placeholder="مثال: مصاريف الفندق"/>' +
         '</div>' +
+        '<div class="field" id="apParentWrap">' +
+          '<label for="apParent">مكانه في الشجرة</label>' +
+          '<select id="apParent">' + parentOptions(matched, pf.parentId || '') + '</select>' +
+          '<span class="hintline">مدير المشروع بيشرف على المتخصصين. المتخصص بيتحط تحت وكيل موجود.</span>' +
+        '</div>' +
         '<div class="field-row">' +
           '<div class="field"><label for="apAgent">اسم الوكيل</label>' +
             '<input id="apAgent" type="text" value="' + esc(pf.agentName || '') + '" placeholder="وكيل مراجعة المصاريف"/></div>' +
-          '<div class="field"><label for="apRole">الدور</label>' +
-            '<input id="apRole" type="text" value="' + esc(pf.role || '') + '" placeholder="مراجع مصاريف"/></div>' +
+          '<div class="field"><label for="apSpec">التخصص</label>' +
+            '<input id="apSpec" type="text" value="' + esc(pf.specialism || '') + '" placeholder="تسوية المدفوعات"/></div>' +
+        '</div>' +
+        '<div class="field"><label for="apRole">الدور في المشروع</label>' +
+          '<input id="apRole" type="text" value="' + esc(pf.role || '') + '" placeholder="مدير المشروع أو متخصص"/>' +
         '</div>' +
         '<div class="chips" id="apSuggest">' + ROLE_SUGGESTIONS.map(function (r) {
           return '<span class="chip chip-suggest" data-role="' + esc(r) + '">' + esc(r) + '</span>';
         }).join('') + '</div>' +
         '<div class="field"><label for="apKind">نوع الوكيل</label>' +
           '<select id="apKind">' +
-            '<option value="view"' + (pf.kind === 'expenses' ? '' : ' selected') + '>عرض ومتابعة (مجاني)</option>' +
+            '<option value="view"' + (pf.kind === 'expenses' ? '' : ' selected') + '>عرض ومتابعة وشات (مجاني)</option>' +
             '<option value="expenses"' + (pf.kind === 'expenses' ? ' selected' : '') + '>مراجعة مصاريف (تنفيذ فعلي · Groq)</option>' +
           '</select>' +
           '<span class="hintline">وكيل المصاريف بيقرا ملف CSV/XLSX على جهازك، وبيبعت ملخص رقمي لـ Groq بمفتاحك.</span></div>' +
-        '<div class="field"><label for="apTracks">بيتابع إيه</label>' +
+        '<div class="field"><label for="apTracks">بيغطي إيه بالظبط</label>' +
           '<textarea id="apTracks" placeholder="المهام والحاجات اللي الوكيل مسؤول عنها">' + esc(pf.tracks || '') + '</textarea></div>' +
         '<div class="field"><label>مسموح يلمس (قراءة فقط)</label>' + touchChips(pf.touch && pf.touch.length ? pf.touch : ['تقارير المشروع', 'ملفات المكتب', 'حالة المهام']) +
-          '<span class="hintline">في النسخة المجانية ده عرض بس — مفيش تنفيذ ولا تعديل على أي نظام.</span></div>' +
-        '<div class="cost-line"><span aria-hidden="true">●</span><span><strong>مجاني</strong> · بيشتغل على جهاز المكتب · بدون مفتاح AI</span></div>' +
-        '<div class="callout"><span class="co-icon" aria-hidden="true">✓</span><span>بعد الموافقة بس بتتعمل الغرفة والوكيل. الرفض مش بيسيب أي أثر.</span></div>' +
+          '<span class="hintline">في النسخة المجانية ده عرض وشات بس — مفيش تعديل على أي نظام.</span></div>' +
+        '<div class="callout" id="apSummary"></div>' +
+        '<div class="cost-line"><span aria-hidden="true">●</span><span><strong>مجاني</strong> · بيشتغل على جهاز المكتب · الشات والتنفيذ بمفتاحك لو حبيت</span></div>' +
       '</div>' +
       '<div class="modal-foot">' +
         '<button class="btn btn-primary" id="apApprove">موافقة وإنشاء الوكيل</button>' +
@@ -364,14 +583,41 @@
     openModal(html, function (root) {
       var sel = $('#apProject', root);
       var wrap = $('#apNewNameWrap', root);
-      var syncNew = function () { wrap.style.display = sel.value === '__new' ? '' : 'none'; };
-      sel.addEventListener('change', syncNew);
-      syncNew();
+      var pWrap = $('#apParentWrap', root);
+      var parentSel = $('#apParent', root);
+      var summary = $('#apSummary', root);
+
+      function currentProject() { return sel.value === '__new' ? null : byId(sel.value); }
+      function refresh() {
+        var isNewProj = sel.value === '__new';
+        wrap.style.display = isNewProj ? '' : 'none';
+        pWrap.style.display = isNewProj ? 'none' : '';
+        var cur = currentProject();
+        parentSel.innerHTML = parentOptions(cur, parentSel.value);
+        var name = $('#apAgent', root).value.trim() || 'الوكيل الجديد';
+        var spec = $('#apSpec', root).value.trim();
+        var tracks = $('#apTracks', root).value.trim() || 'لسه مش محدد';
+        var parId = isNewProj ? '' : parentSel.value;
+        var par = parId && cur ? agentById(cur, parId) : null;
+        var where = isNewProj ? 'مدير المشروع الجديد' : (par ? 'تحت «' + par.name + '»' : 'مدير المشروع — فوق الكل');
+        summary.innerHTML = '<span class="co-icon" aria-hidden="true">✓</span><span><strong>' + esc(name) + '</strong>' +
+          (spec ? ' · ' + esc(spec) : '') + '<br>هيغطي: ' + esc(tracks) +
+          '<br>هيلمس: ' + esc('تقارير المشروع، ملفات المكتب، حالة المهام') +
+          '<br>مكانه: ' + esc(where) + '</span>';
+      }
+      sel.addEventListener('change', refresh);
+      parentSel.addEventListener('change', refresh);
+      ['#apAgent', '#apSpec', '#apTracks'].forEach(function (q) {
+        $(q, root).addEventListener('input', refresh);
+      });
+      refresh();
       $('#apSuggest', root).addEventListener('click', function (ev) {
         var t = ev.target.closest('[data-role]');
         if (!t) return;
-        $('#apRole', root).value = t.getAttribute('data-role');
-        if (!$('#apAgent', root).value) $('#apAgent', root).value = t.getAttribute('data-role');
+        var v = t.getAttribute('data-role');
+        if (!/^وكيل /.test(v)) $('#apSpec', root).value = v;
+        if (!$('#apAgent', root).value) $('#apAgent', root).value = v;
+        refresh();
       });
       $('#apCancel', root).addEventListener('click', closeModal);
       $('#apApprove', root).addEventListener('click', function () { approveFrom(root); });
@@ -382,9 +628,11 @@
     var selVal = $('#apProject', root).value;
     var newName = $('#apNewName', root).value.trim();
     var agentName = $('#apAgent', root).value.trim();
+    var spec = $('#apSpec', root).value.trim();
     var role = $('#apRole', root).value.trim();
     var tracks = $('#apTracks', root).value.trim();
     var kind = $('#apKind', root) && $('#apKind', root).value === 'expenses' ? 'expenses' : 'view';
+    var parentId = $('#apParent', root) && $('#apParent', root).value ? $('#apParent', root).value : null;
 
     var target = selVal === '__new' ? null : byId(selVal);
     var projectName = target ? target.name : newName;
@@ -392,20 +640,28 @@
     if (!agentName) { toast('اكتب اسم الوكيل'); $('#apAgent', root).focus(); return; }
 
     var touch = ['تقارير المشروع', 'ملفات المكتب', 'حالة المهام'];
-    var agent = { name: agentName, role: role || 'وكيل', tracks: tracks || '—', touch: touch, kind: kind };
+    var agent = {
+      id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+      name: agentName, role: role || (parentId ? 'متخصص' : 'مدير المشروع'),
+      specialism: spec || role || 'وكيل',
+      tracks: tracks || '—', touch: touch, kind: kind,
+      status: 'active', parentId: target ? parentId : null, tasks: [], results: []
+    };
 
     if (target) {
-      target.agent = agent;
+      target.agents = agentsOf(target).concat([agent]);
       if (state.pending && state.pending.projectName === target.name) state.pending = null;
-      addEvent('تمت الموافقة على «' + agentName + '» في ' + roomNo(indexOfId(target.id)) + ' — ' + target.name);
+      var par = agent.parentId ? agentById(target, agent.parentId) : null;
+      addEvent('تمت الموافقة على «' + agentName + '» في ' + roomNo(indexOfId(target.id)) + (par ? ' تحت ' + par.name : ' كمدير'));
       ui.selected = target.id;
     } else {
       var id = 'p' + Date.now().toString(36);
-      state.projects.push({ id: id, name: projectName, status: 'waiting', agent: agent });
+      state.projects.push({ id: id, name: projectName, status: 'waiting', agents: [agent] });
       if (state.pending && state.pending.projectName === projectName) state.pending = null;
       addEvent('تمت الموافقة على «' + agentName + '» — غرفة جديدة: ' + projectName);
       ui.selected = id;
     }
+    ui.selectedAgent = agent.id;
     save();
     closeModal();
     renderAll();
@@ -413,52 +669,63 @@
     if (window.OfficeScene && ui.selected) setTimeout(function () { OfficeScene.focusRoom(ui.selected); }, 120);
   }
 
-  function sheetActions(p) {
-    if (!isExpenses(p)) return '';
-    var run = runOf(p);
-    var out = '';
-    if (state.mode === 'run') out += '<button class="btn btn-primary" id="shUpload">ارفع ملف المصاريف</button>';
-    else out += '<button class="btn" id="shRunMode">حوّل لتنفيذ فعلي</button>';
-    if (run) out += '<button class="btn" id="shResult">افتح آخر نتيجة · ' + esc(hhmm(run.at)) + '</button>';
-    return '<div class="sh-actions">' + out + '</div>';
+  function treeNode(p, row) {
+    var a = row.a, ast = STATUS[a.status] || STATUS.active;
+    var run = agentRun(a);
+    var kids = agentsOf(p).filter(function (c) { return c.parentId === a.id; }).length;
+    return '<div class="tnode d' + row.depth + (ui.selectedAgent === a.id ? ' is-sel' : '') + '" data-agent="' + esc(a.id) + '" role="button" tabindex="0">' +
+      '<span class="tn-line">' + (row.depth ? '↳' : '◆') + '</span>' +
+      '<span class="dot ' + ast.css + '"></span>' +
+      '<span class="tn-main"><span class="tn-name">' + esc(a.name) + '</span>' +
+        '<span class="tn-role">' + esc(a.specialism || a.role || '') + (kids ? ' · ' + kids + ' تحته' : '') + '</span></span>' +
+      '<span class="tn-st" style="color:' + ast.hex + '">' + ast.label + '</span>' +
+      (run ? '<span class="tn-badge">✓</span>' : '') +
+      '<button class="tn-chat" data-chat="' + esc(a.id) + '" aria-label="شات ' + esc(a.name) + '" title="شات">' + CHAT_ICON + '</button>' +
+    '</div>';
   }
 
   function openRoomSheet(id) {
     var p = byId(id);
     if (!p) return;
     var idx = indexOfId(id);
-    var st = STATUS[p.status];
+    var st = STATUS[statusOf(p)];
     var opts = Object.keys(STATUS).map(function (k) {
-      return '<option value="' + k + '"' + (k === p.status ? ' selected' : '') + '>' + STATUS[k].label + '</option>';
+      return '<option value="' + k + '"' + (k === statusOf(p) ? ' selected' : '') + '>' + STATUS[k].label + '</option>';
     }).join('');
+    var tree = treeOf(p).map(function (row) { return treeNode(p, row); }).join('');
     var html =
       '<div class="sheet-head">' +
         '<div class="sh-title"><span class="dot ' + st.css + '"></span>' + esc(p.name) + '</div>' +
         '<button class="btn btn-icon" id="sheetX" aria-label="إغلاق">✕</button>' +
       '</div>' +
       '<div class="sheet-body">' +
-        '<div class="sh-row"><span class="sh-label">الوكيل</span><span class="sh-val">' + esc(p.agent ? p.agent.name : 'بدون وكيل') + '</span></div>' +
-        (p.agent && p.agent.role ? '<div class="sh-row"><span class="sh-label">الدور</span><span class="sh-val">' + esc(p.agent.role) + '</span></div>' : '') +
-        (p.agent && p.agent.tracks ? '<p class="sh-note">' + esc(p.agent.tracks) + '</p>' : '') +
-        '<div class="sh-row"><span class="sh-label">الحالة</span>' +
+        '<div class="field"><label>فريق الغرفة (' + agentsOf(p).length + ')</label>' +
+          '<div class="sh-tree">' + (tree || '<p class="hintline">مفيش وكلاء في الغرفة دي.</p>') + '</div>' +
+        '</div>' +
+        '<div class="sh-row"><span class="sh-label">حالة المشروع</span>' +
           '<select class="status-select st-' + st.css + '" id="sheetStatus">' + opts + '</select></div>' +
         '<div class="sh-row"><span class="sh-label">الغرفة</span><span class="sh-val">' + roomNo(idx) + '</span></div>' +
-        sheetActions(p) +
       '</div>' +
       '<div class="modal-foot">' +
-        '<button class="btn btn-primary" id="sheetEdit">تعديل المشروع</button>' +
+        '<button class="btn btn-primary" id="sheetAdd">+ وكيل في الغرفة</button>' +
+        '<button class="btn" id="sheetEdit">تعديل المشروع</button>' +
         '<button class="btn" id="sheetClose">إغلاق</button>' +
       '</div>';
     openModal(html, function (root) {
       $('#sheetX', root).addEventListener('click', closeModal);
       $('#sheetClose', root).addEventListener('click', closeModal);
       $('#sheetEdit', root).addEventListener('click', function () { closeModal(); openEdit(id); });
-      var up = $('#shUpload', root);
-      if (up) up.addEventListener('click', function () { closeModal(); pickExpensesFile(id); });
-      var rm = $('#shRunMode', root);
-      if (rm) rm.addEventListener('click', function () { closeModal(); state.mode = 'run'; save(); renderAll(); toast('وضع التنفيذ الفعلي شغال'); });
-      var rs = $('#shResult', root);
-      if (rs) rs.addEventListener('click', function () { closeModal(); openResult(id); });
+      $('#sheetAdd', root).addEventListener('click', function () {
+        var mgr = managerOf(p);
+        closeModal();
+        openApproval({ projectName: p.name, parentId: mgr ? mgr.id : null });
+      });
+      root.addEventListener('click', function (ev) {
+        var chat = ev.target.closest('[data-chat]');
+        if (chat) { ev.stopPropagation(); closeModal(); openChat(chat.getAttribute('data-chat')); return; }
+        var node = ev.target.closest('[data-agent]');
+        if (node) { closeModal(); openAgentSheet(node.getAttribute('data-agent')); }
+      });
       $('#sheetStatus', root).addEventListener('change', function (ev) {
         var v = ev.target.value;
         if (!STATUS[v] || v === p.status) return;
@@ -469,23 +736,118 @@
     }, true);
   }
 
+  function openAgentSheet(id) {
+    var found = findAgent(id);
+    if (!found) return;
+    var p = found.p, a = found.a;
+    var ast = STATUS[a.status] || STATUS.active;
+    var par = a.parentId ? agentById(p, a.parentId) : null;
+    var kids = agentsOf(p).filter(function (c) { return c.parentId === a.id; });
+    var run = agentRun(a);
+    var opts = Object.keys(STATUS).map(function (k) {
+      return '<option value="' + k + '"' + (k === a.status ? ' selected' : '') + '>' + STATUS[k].label + '</option>';
+    }).join('');
+    var tasks = a.tasks.length ? a.tasks.map(function (t) {
+      return '<div class="task' + (t.done ? ' is-done' : '') + '">' +
+        '<button class="task-check" data-toggle="' + esc(t.id) + '" aria-label="تم">' + (t.done ? '✓' : '') + '</button>' +
+        '<span class="task-text">' + esc(t.text) + '</span>' +
+        '<button class="task-del" data-del="' + esc(t.id) + '" aria-label="حذف">✕</button>' +
+      '</div>';
+    }).join('') : '<p class="hintline">مفيش مهام مسجّلة للوكيل ده.</p>';
+    var results = (a.results || []).length ? a.results.slice(0, 5).map(function (r) {
+      return '<div class="res-row"><span>' + esc(r.title) + '</span><span class="res-meta">' + esc(hhmm(r.at)) + (r.note ? ' · ' + esc(r.note) : '') + '</span></div>';
+    }).join('') : '<p class="hintline">مفيش نتايج محفوظة.</p>';
+    var html =
+      '<div class="modal-head"><h2>' + esc(a.name) + '</h2>' +
+        '<p>' + esc(p.name) + ' · ' + esc(a.specialism || a.role || '') + '</p></div>' +
+      '<div class="modal-body">' +
+        '<div class="sh-row"><span class="sh-label">الدور</span><span class="sh-val">' + esc(a.role || '—') + '</span></div>' +
+        '<div class="sh-row"><span class="sh-label">تحت</span><span class="sh-val">' + esc(par ? par.name : 'مدير المشروع — فوق الكل') + '</span></div>' +
+        (kids.length ? '<div class="sh-row"><span class="sh-label">تحته</span><span class="sh-val">' + esc(kids.map(function (k) { return k.name; }).join('، ')) + '</span></div>' : '') +
+        '<div class="sh-row"><span class="sh-label">الحالة</span>' +
+          '<select class="status-select st-' + ast.css + '" id="agStatus">' + opts + '</select></div>' +
+        (a.tracks ? '<p class="sh-note">' + esc(a.tracks) + '</p>' : '') +
+        '<div class="field"><label>مسموح يلمس</label>' + touchChips(a.touch) + '</div>' +
+        '<div class="field"><label>مهامه</label>' +
+          '<div class="tasks" id="agTasks">' + tasks + '</div>' +
+          '<div class="task-add"><input id="agTaskNew" type="text" placeholder="مهمة جديدة للوكيل"/><button class="btn btn-mini" id="agTaskAdd">إضافة</button></div>' +
+        '</div>' +
+        '<div class="field"><label>نتايجه</label>' + results +
+          (run ? '<button class="btn btn-mini" id="agResult">افتح آخر نتيجة · ' + esc(hhmm(run.at)) + '</button>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<button class="btn btn-primary" id="agChat">افتح الشات</button>' +
+        '<button class="btn" id="agClose">إغلاق</button>' +
+        '<span class="spacer"></span>' +
+        '<button class="btn btn-danger" id="agDel">حذف الوكيل</button>' +
+      '</div>';
+    openModal(html, function (root) {
+      $('#agClose', root).addEventListener('click', closeModal);
+      $('#agChat', root).addEventListener('click', function () { closeModal(); openChat(id); });
+      var rr = $('#agResult', root);
+      if (rr) rr.addEventListener('click', function () { closeModal(); openResult(id); });
+      $('#agStatus', root).addEventListener('change', function (ev) {
+        var v = ev.target.value;
+        if (!STATUS[v]) return;
+        a.status = v;
+        addEvent('حالة «' + a.name + '» بقت: ' + STATUS[v].label);
+        save(); renderAll(); closeModal(); toast('تم تحديث الحالة');
+      });
+      $('#agTaskAdd', root).addEventListener('click', function () {
+        var v = $('#agTaskNew', root).value.trim();
+        if (!v) return;
+        a.tasks.push({ id: 't' + Date.now().toString(36), text: v, done: false });
+        save(); closeModal(); renderAll(); openAgentSheet(id);
+      });
+      root.addEventListener('click', function (ev) {
+        var t = ev.target.closest('[data-toggle]');
+        if (t) {
+          var tid = t.getAttribute('data-toggle');
+          a.tasks.forEach(function (x) { if (x.id === tid) x.done = !x.done; });
+          save(); closeModal(); renderAll(); openAgentSheet(id); return;
+        }
+        var d = ev.target.closest('[data-del]');
+        if (d) {
+          var did = d.getAttribute('data-del');
+          a.tasks = a.tasks.filter(function (x) { return x.id !== did; });
+          save(); closeModal(); renderAll(); openAgentSheet(id);
+        }
+      });
+      $('#agDel', root).addEventListener('click', function () {
+        var ids = [a.id];
+        var changed = true;
+        while (changed) {
+          changed = false;
+          agentsOf(p).forEach(function (x) {
+            if (x.parentId && ids.indexOf(x.parentId) !== -1 && ids.indexOf(x.id) === -1) { ids.push(x.id); changed = true; }
+          });
+        }
+        p.agents = agentsOf(p).filter(function (x) { return ids.indexOf(x.id) === -1; });
+        ids.forEach(function (x) {
+          if (state.runs) delete state.runs[x];
+          if (state.chats) delete state.chats[x];
+        });
+        addEvent('تم حذف «' + a.name + '»' + (ids.length > 1 ? ' و' + (ids.length - 1) + ' وكيل تحته' : ''));
+        ui.selectedAgent = null;
+        save(); closeModal(); renderAll(); toast('تم حذف الوكيل');
+      });
+    });
+  }
+
   function openEdit(id) {
     var p = byId(id);
     if (!p) return;
     var idx = indexOfId(id);
     var html =
-      '<div class="modal-head"><h2>تعديل ' + esc(p.name) + '</h2><p>' + roomNo(idx) + ' · كل حاجة قابلة للتعديل</p></div>' +
+      '<div class="modal-head"><h2>تعديل ' + esc(p.name) + '</h2><p>' + roomNo(idx) + ' · ' + agentsOf(p).length + ' وكيل في الغرفة</p></div>' +
       '<div class="modal-body">' +
         '<div class="field"><label for="edName">اسم المشروع</label><input id="edName" type="text" value="' + esc(p.name) + '"/></div>' +
-        '<div class="field-row">' +
-          '<div class="field"><label for="edAgent">اسم الوكيل</label><input id="edAgent" type="text" value="' + esc(p.agent ? p.agent.name : '') + '"/></div>' +
-          '<div class="field"><label for="edRole">الدور</label><input id="edRole" type="text" value="' + esc(p.agent ? p.agent.role : '') + '"/></div>' +
-        '</div>' +
-        '<div class="field"><label for="edStatus">حالة الشغل</label><select id="edStatus">' +
+        '<div class="field"><label for="edStatus">حالة المشروع</label><select id="edStatus">' +
           Object.keys(STATUS).map(function (k) {
-            return '<option value="' + k + '"' + (k === p.status ? ' selected' : '') + '>' + STATUS[k].label + '</option>';
+            return '<option value="' + k + '"' + (k === statusOf(p) ? ' selected' : '') + '>' + STATUS[k].label + '</option>';
           }).join('') + '</select></div>' +
-        '<div class="field"><label for="edTracks">بيتابع إيه</label><textarea id="edTracks">' + esc(p.agent ? p.agent.tracks : '') + '</textarea></div>' +
+        '<p class="hintline">أسماء الوكلاء وتخصصاتهم ومهامهم بتتعدل من كارت الوكيل في الغرفة أو من الشريط الجانبي.</p>' +
       '</div>' +
       '<div class="modal-foot">' +
         '<button class="btn btn-primary" id="edSave">حفظ</button>' +
@@ -499,18 +861,15 @@
         var name = $('#edName', root).value.trim() || p.name;
         if (name !== p.name) addEvent('تم تغيير اسم مشروع «' + p.name + '» لـ «' + name + '»');
         p.name = name;
-        var an = $('#edAgent', root).value.trim();
-        if (an || p.agent) {
-          p.agent = p.agent || { name: '', role: '', tracks: '', touch: [] };
-          p.agent.name = an || p.agent.name;
-          p.agent.role = $('#edRole', root).value.trim();
-          p.agent.tracks = $('#edTracks', root).value.trim();
-        }
         var st = $('#edStatus', root).value;
         if (STATUS[st] && st !== p.status) { p.status = st; addEvent('حالة «' + p.name + '» بقت: ' + STATUS[st].label); }
         save(); closeModal(); renderAll(); toast('تم الحفظ');
       });
       $('#edDelete', root).addEventListener('click', function () {
+        agentsOf(p).forEach(function (a) {
+          if (state.runs) delete state.runs[a.id];
+          if (state.chats) delete state.chats[a.id];
+        });
         state.projects = state.projects.filter(function (x) { return x.id !== id; });
         addEvent('تم حذف مشروع «' + p.name + '»');
         if (ui.selected === id) ui.selected = null;
@@ -549,6 +908,15 @@
         '</div>' +
         '<div class="test-out" id="stTestOut" hidden></div>' +
         '<div class="cost-line"><span aria-hidden="true">●</span><span>بيانات المكتب محفوظة في المتصفح على الجهاز ده — مفيش سيرفر ومفيش اشتراك.</span></div>' +
+        '<div class="field"><label for="stSync">رمز المزامنة</label>' +
+          '<div class="key-row">' +
+            '<input id="stSync" type="password" value="' + (window.Sync && Sync.hasSecret() ? '••••••••' : '') + '" placeholder="الصق رمز المزامنة هنا" autocomplete="off" spellcheck="false"/>' +
+            '<button class="btn" id="stSyncClear" type="button">امسح الرمز</button>' +
+          '</div>' +
+          '<span class="hintline">الرمز بيتخزن في المتصفح ده بس، ومش بيتبعت لأي مكان غير مشروع المزامنة بتاعك. اللي بيترفع: المشاريع والوكلاء ومهامهم بس — مش مفتاح Groq، ولا نتايج المراجعات، ولا الشات، ولا أسماء أي ملفات.</span>' +
+        '</div>' +
+        '<div class="cost-line"><span aria-hidden="true">●</span><span>حالة المزامنة: <strong id="stSyncState">' + esc(syncLabel()) + '</strong></span>' +
+          '<button class="btn btn-mini" id="stSyncNow" type="button" style="margin-inline-start:auto">زامن دلوقتي</button></div>' +
         '<div class="field"><label>نسخة احتياطية</label><div class="chips"><button class="btn" id="stExport" type="button">تنزيل نسخة JSON (من غير المفتاح)</button></div></div>' +
       '</div>' +
       '<div class="modal-foot">' +
@@ -570,7 +938,11 @@
         var n = $('#stName', root).value.trim();
         if (n && n !== state.officeName) { addEvent('تم تغيير اسم المكتب لـ «' + n + '»'); state.officeName = n; }
         Groq.save({ key: $('#stKey', root).value.trim(), model: $('#stModel', root).value });
-        save(); closeModal(); renderAll(); toast('تم الحفظ');
+        var sv = $('#stSync', root).value.trim();
+        if (window.Sync && sv && sv !== '••••••••') Sync.setSecret(sv);
+        save(); closeModal(); renderAll(); renderSync();
+        if (window.Sync && Sync.hasSecret()) { Sync.flush(syncPayload()).then(function () { renderSync(); }); }
+        toast('تم الحفظ');
       });
       $('#stTest', root).addEventListener('click', function () {
         var key = $('#stKey', root).value.trim();
@@ -598,6 +970,26 @@
         out.hidden = false; out.className = 'test-out'; out.textContent = 'اتمسح المفتاح من الجهاز.';
         toast('تم مسح المفتاح');
       });
+      var sc = $('#stSyncClear', root);
+      if (sc) sc.addEventListener('click', function () {
+        if (window.Sync) Sync.clear();
+        $('#stSync', root).value = '';
+        $('#stSyncState', root).textContent = syncLabel();
+        renderSync();
+        toast('تم مسح رمز المزامنة من الجهاز');
+      });
+      var sn = $('#stSyncNow', root);
+      if (sn) sn.addEventListener('click', function () {
+        if (!window.Sync || !Sync.hasSecret()) { toast('مفيش رمز مزامنة'); return; }
+        var v = $('#stSync', root).value.trim();
+        if (v && v !== '••••••••') Sync.setSecret(v);
+        $('#stSyncState', root).textContent = 'بيزامن…';
+        Sync.flush(syncPayload()).then(function (res) {
+          $('#stSyncState', root).textContent = syncLabel() + (Sync.lastOk() ? ' · آخر مزامنة ' + hhmm(Sync.lastOk()) : '');
+          renderSync();
+          toast(res && res.ok ? 'تمت المزامنة' : 'المزامنة ما نجحتش — الشغل محفوظ على الجهاز');
+        });
+      });
       $('#stExport', root).addEventListener('click', function () {
         var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
         var a = document.createElement('a');
@@ -624,23 +1016,21 @@
     if (typeof n !== 'number' || !isFinite(n)) return '—';
     try { return n.toLocaleString('en-US', { maximumFractionDigits: 2 }); } catch (e) { return String(n); }
   }
-  function isExpenses(p) { return !!(p && p.agent && p.agent.kind === 'expenses'); }
-  function runOf(p) { return (state.runs && state.runs[p.id]) || null; }
   function hasKey() { return !!(window.Groq && Groq.cfg().key); }
 
-  function pickExpensesFile(pid) {
+  function pickExpensesFile(aid) {
     var inp = $('#fileInput');
     if (!inp) return;
     inp.value = '';
-    inp.dataset.project = pid;
+    inp.dataset.agent = aid;
     inp.click();
   }
   function onFilePicked() {
     var inp = $('#fileInput');
     var f = inp.files && inp.files[0];
-    var pid = inp.dataset.project;
-    if (!f || !pid) return;
-    previewExpenses(pid, f);
+    var aid = inp.dataset.agent;
+    if (!f || !aid) return;
+    previewExpenses(aid, f);
   }
 
   function openError(title, text, opts) {
@@ -661,10 +1051,11 @@
     });
   }
 
-  function previewExpenses(pid, file) {
-    var p = byId(pid);
-    if (!p) return;
-    openModal('<div class="modal-head"><h2>بقرا الملف</h2><p>' + esc(file.name) + '</p></div>' +
+  function previewExpenses(aid, file) {
+    var found = findAgent(aid);
+    if (!found) return;
+    var p = found.p, a = found.a;
+    openModal('<div class="modal-head"><h2>بقرا الملف</h2><p>على جهازك — مفيش حاجة بتطلع من المتصفح في الخطوة دي</p></div>' +
       '<div class="modal-body"><div class="loading"><span class="spinner"></span> بقرا الملف على جهازك…</div></div>');
     Expenses.readFile(file).then(function (res) {
       var ex = res.extract;
@@ -674,7 +1065,7 @@
       var payload = JSON.stringify(ex);
       var keyOk = hasKey();
       var html =
-        '<div class="modal-head"><h2>مراجعة المصاريف</h2><p>' + esc(p.name) + ' · ' + esc(file.name) + '</p></div>' +
+        '<div class="modal-head"><h2>مراجعة المصاريف</h2><p>' + esc(a.name) + ' · ' + esc(p.name) + '</p></div>' +
         '<div class="modal-body">' +
           '<div class="field"><label>اللي قريته من الملف</label>' +
             '<div class="sh-row"><span class="sh-label">صفوف</span><span class="sh-val">' + ex.file.rows_used + ' من ' + ex.file.rows_in_file + (ex.file.rows_skipped ? ' · اتجاهل ' + ex.file.rows_skipped : '') + '</span></div>' +
@@ -682,7 +1073,7 @@
             '<div class="sh-row"><span class="sh-label">الفترة</span><span class="sh-val">' + esc(ex.file.from || '—') + ' → ' + esc(ex.file.to || '—') + '</span></div>' +
             cats +
           '</div>' +
-          '<div class="callout"><span class="co-icon" aria-hidden="true">✓</span><span>الملف بيتقري على جهازك. اللي بيتبعت لـ Groq هو الملخص الرقمي ده بس (' + payload.length + ' حرف)، مش الملف.</span></div>' +
+          '<div class="callout"><span class="co-icon" aria-hidden="true">✓</span><span>الملف بيتقري على جهازك. اللي بيتبعت لـ Groq أرقام وتواريخ وتصنيفات بس (' + payload.length + ' حرف) — من غير اسم الملف، ولا أسماء الموردين، ولا أي نص حر.</span></div>' +
           '<details class="fold"><summary>شوف الملخص اللي هيتبعت بالظبط</summary><pre class="payload">' + esc(JSON.stringify(ex, null, 1)) + '</pre></details>' +
           (keyOk
             ? '<div class="cost-line"><span aria-hidden="true">●</span><span><strong>' + esc(Groq.cfg().model) + '</strong> · مفتاحك من المتصفح لـ api.groq.com</span></div>'
@@ -696,7 +1087,7 @@
       openModal(html, function (root) {
         $('#pvCancel', root).addEventListener('click', closeModal);
         var b = $('#pvRun', root);
-        if (b) b.addEventListener('click', function () { runExpenses(pid, ex, file.name); });
+        if (b) b.addEventListener('click', function () { runExpenses(aid, ex); });
         var k = $('#pvKey', root);
         if (k) k.addEventListener('click', function () { closeModal(); openSettings(); });
       });
@@ -705,15 +1096,17 @@
     });
   }
 
-  function runExpenses(pid, ex, fileName) {
-    var p = byId(pid);
+  function runExpenses(aid, ex) {
+    var found = findAgent(aid);
+    if (!found) return;
+    var a = found.a;
     var cfg = Groq.cfg();
     if (!cfg.key) {
       openError('مفيش مفتاح Groq', 'ضيف المفتاح من الإعدادات وبعدين جرب تاني.', { settings: true });
       return;
     }
     runAbort = new AbortController();
-    openModal('<div class="modal-head"><h2>بيراجع…</h2><p>' + esc(fileName) + '</p></div>' +
+    openModal('<div class="modal-head"><h2>بيراجع…</h2><p>بيبعت ملخص أرقام من غير أسماء</p></div>' +
       '<div class="modal-body"><div class="loading"><span class="spinner"></span> بيبعت الملخص لـ Groq وبيستنى الرد…</div>' +
       '<p class="hintline">الملف نفسه مش بيتبعت. اللي بيتبعت هو الملخص الرقمي بس.</p></div>' +
       '<div class="modal-foot"><button class="btn" id="runCancel">إلغاء</button></div>', function (root) {
@@ -722,25 +1115,28 @@
     Groq.chat({ key: cfg.key, model: cfg.model, messages: Expenses.messages(ex), json: true, signal: runAbort.signal, maxTokens: 1600 })
       .then(function (res) {
         var checked = Expenses.checkResult(Expenses.parseResult(res.text), ex);
-        var run = { at: Date.now(), file: { name: fileName, rows: ex.totals.count }, model: res.model, extract: ex, result: checked };
+        var run = { at: Date.now(), rows: ex.totals.count, model: res.model, extract: ex, result: checked };
         state.runs = state.runs || {};
-        state.runs[pid] = run;
-        addEvent('«' + (p.agent ? p.agent.name : 'وكيل') + '» راجع ' + fileName + ' — ' + checked.findings.length + ' ملاحظة');
-        save(); renderAll(); openResult(pid);
+        state.runs[aid] = run;
+        a.results.unshift({ at: run.at, title: 'مراجعة ملف المصاريف', note: checked.findings.length + ' ملاحظة' });
+        a.results = a.results.slice(0, 20);
+        addEvent('«' + a.name + '» راجع ملف المصاريف — ' + checked.findings.length + ' ملاحظة');
+        save(); renderAll(); openResult(aid);
       })
       .catch(function (err) {
         if (err && err.name === 'AbortError') { closeModal(); toast('تم إلغاء المراجعة — مفيش أي حاجة اتخزنت'); return; }
         openError('المراجعة ما اشتغلتش', (err && err.text) || 'خطأ غير معروف', {
           settings: !!(err && (err.code === 'auth' || err.code === 'model')),
-          retry: function () { runExpenses(pid, ex, fileName); }
+          retry: function () { runExpenses(aid, ex); }
         });
       });
   }
 
-  function openResult(pid) {
-    var p = byId(pid);
-    var run = state.runs && state.runs[pid];
-    if (!p || !run) return;
+  function openResult(aid) {
+    var found = findAgent(aid);
+    var run = state.runs && state.runs[aid];
+    if (!found || !run) return;
+    var p = found.p, a = found.a;
     var r = run.result;
     var findings = (r.findings || []).map(function (f) {
       var sev = f.severity === 'high' ? 'high' : (f.severity === 'low' ? 'low' : 'med');
@@ -757,7 +1153,7 @@
     var recs = (r.recommendations || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
     var html =
       '<div class="modal-head"><h2>نتيجة المراجعة</h2>' +
-        '<p>' + esc(p.name) + ' · ' + esc(run.file.name) + ' · ' + esc(hhmm(run.at)) + '</p></div>' +
+        '<p>' + esc(a.name) + ' · ' + esc(p.name) + ' · ' + esc(hhmm(run.at)) + ' · ' + esc(run.rows || (run.file && run.file.rows) || '') + ' صف</p></div>' +
       '<div class="modal-body">' +
         (r.summary ? '<p class="summary">' + esc(r.summary) + '</p>' : '') +
         (r.flagged ? '<div class="warn-banner"><span aria-hidden="true">⚠</span><span>' + r.flagged + ' بند فيهم أرقام مش موجودة في الملخص — متعلّمة تحت ومش بنعرضها كحقيقة.</span></div>' : '') +
@@ -772,7 +1168,194 @@
       '</div>';
     openModal(html, function (root) {
       $('#rsClose', root).addEventListener('click', closeModal);
-      $('#rsAgain', root).addEventListener('click', function () { closeModal(); pickExpensesFile(pid); });
+      $('#rsAgain', root).addEventListener('click', function () { closeModal(); pickExpensesFile(aid); });
+    });
+  }
+
+  /* ---------------- agent chat ---------------- */
+  var chatUI = { agentId: null, busy: false, abort: null, lastUser: '' };
+
+  function chatBrief(p, a) {
+    var par = a.parentId ? agentById(p, a.parentId) : null;
+    var others = agentsOf(p).filter(function (x) { return x.id !== a.id; });
+    return [
+      'انت ' + a.name + '، وكيل شغال جوه مكتب «' + state.officeName + '».',
+      'دورك: ' + (a.role || 'وكيل') + '. تخصصك: ' + (a.specialism || '—') + '.',
+      'المشروع اللي انت فيه: «' + p.name + '».',
+      par ? ('فوقك: ' + par.name + ' (' + (par.specialism || par.role || 'مدير') + ').')
+          : 'فوقك: مفيش، انت مدير المشروع.',
+      others.length
+        ? 'زمايلك في نفس المشروع: ' + others.map(function (x) { return x.name + ' (' + (x.specialism || x.role) + ')'; }).join('، ') + '.'
+        : 'مفيش زمايل تانيين في المشروع.',
+      a.tracks ? ('بتغطي: ' + a.tracks + '.') : '',
+      (a.touch && a.touch.length) ? ('مسموح تقرا: ' + a.touch.join('، ') + '.') : '',
+      'قواعد الرد:',
+      '- رد بالمصري، قصير ومباشر، من غير مقدمات ولا مبالغة.',
+      '- متخرجش عن تخصصك. لو الطلب برا شغلك، قول كده بصراحة واقترح مين في المكتب يقدر يساعد.',
+      '- متألفش أرقام عن شغله. أي رقم تقوله لازم يكون جاي من رسالة كتبها هو في الشات ده. لو محتاج رقم مش موجود، اطلبه منه.',
+      '- لو مش عارف، قول مش عارف.',
+      '- متدعيش إنك عدلت أو راجعت أي نظام خارج الشات.'
+    ].filter(Boolean).join('\n');
+  }
+
+  function chatMessages(p, a) {
+    var hist = chatOf(a).slice(-10).map(function (m) {
+      return { role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text };
+    });
+    return [{ role: 'system', content: chatBrief(p, a) }].concat(hist);
+  }
+
+  function renderChatHead() {
+    var f = chatUI.agentId ? findAgent(chatUI.agentId) : null;
+    if (!f) return;
+    var a = f.a, ast = STATUS[a.status] || STATUS.active;
+    $('#cdName').textContent = a.name;
+    $('#cdSub').textContent = f.p.name + ' · ' + (a.specialism || a.role || '');
+    $('#cdDot').className = 'dot ' + ast.css;
+  }
+
+  function renderChatMsgs() {
+    var f = chatUI.agentId ? findAgent(chatUI.agentId) : null;
+    if (!f) return;
+    var list = chatOf(f.a);
+    var box = $('#cdMsgs');
+    box.innerHTML = list.length ? list.map(function (m) {
+      return '<div class="msg ' + (m.role === 'assistant' ? 'bot' : 'me') + '">' +
+        '<div class="mtext">' + esc(m.text).replace(/\n/g, '<br>') + '</div>' +
+        '<div class="mtime">' + esc(hhmm(m.at)) + '</div></div>';
+    }).join('') : '<div class="chat-empty">لسه مفيش رسايل. اسأله عن شغله في «' + esc(f.p.name) + '».</div>';
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function syncChatUi() {
+    var has = hasKey();
+    var warn = $('#cdWarn');
+    if (warn) warn.hidden = has;
+    var s = $('#chatSend'), st = $('#chatStop');
+    if (s) s.hidden = chatUI.busy;
+    if (st) st.hidden = !chatUI.busy;
+    var md = $('#cdModel');
+    if (md) md.textContent = (window.Groq ? Groq.cfg().model : '');
+  }
+
+  function openChat(aid) {
+    var f = findAgent(aid);
+    if (!f) return;
+    if (chatUI.abort) { try { chatUI.abort.abort(); } catch (e) {} chatUI.abort = null; }
+    chatUI.agentId = aid; chatUI.busy = false;
+    ui.selectedAgent = aid;
+    var dock = $('#chatDock');
+    if (!dock) return;
+    dock.hidden = false;
+    renderChatHead(); renderChatMsgs(); syncChatUi();
+    renderSidebar();
+    if (!isPhone()) { var ta = $('#chatText'); if (ta) ta.focus(); }
+  }
+
+  function closeChat() {
+    if (chatUI.abort) { try { chatUI.abort.abort(); } catch (e) {} chatUI.abort = null; }
+    chatUI.busy = false;
+    chatUI.agentId = null;
+    var dock = $('#chatDock');
+    if (dock) dock.hidden = true;
+  }
+
+  function clearChat() {
+    var f = chatUI.agentId ? findAgent(chatUI.agentId) : null;
+    if (!f) return;
+    state.chats = state.chats || {};
+    state.chats[f.a.id] = [];
+    save(); renderChatMsgs(); toast('تم مسح الشات');
+  }
+
+  function chatBubble(cls, text, extra) {
+    var box = $('#cdMsgs');
+    var empty = box.querySelector('.chat-empty');
+    if (empty) box.innerHTML = '';
+    var el = document.createElement('div');
+    el.className = 'msg ' + cls;
+    el.innerHTML = '<div class="mtext">' + esc(text).replace(/\n/g, '<br>') + '</div>' +
+      (extra || '') + '<div class="mtime">' + esc(hhmm(Date.now())) + '</div>';
+    box.appendChild(el);
+    box.scrollTop = box.scrollHeight;
+    return el;
+  }
+
+  function chatFail(text, retry) {
+    var extra = retry ? '<button class="btn btn-mini msg-retry" id="msgRetry">جرب تاني</button>' : '';
+    var el = chatBubble('err', text, extra);
+    var b = el.querySelector('#msgRetry');
+    if (b) b.addEventListener('click', function () { el.parentNode.removeChild(el); sendChat(chatUI.lastUser); });
+  }
+
+  function stopChat() {
+    if (chatUI.abort) { try { chatUI.abort.abort(); } catch (e) {} }
+  }
+
+  function sendChat(prefill) {
+    var f = chatUI.agentId ? findAgent(chatUI.agentId) : null;
+    if (!f || chatUI.busy) return;
+    var ta = $('#chatText');
+    var text = (prefill || (ta ? ta.value : '')).trim();
+    if (!text) return;
+    if (!hasKey()) {
+      chatFail('مفيش مفتاح Groq على الجهاز. ضيفه من الإعدادات عشان الوكيل يرد.', false);
+      openSettings();
+      return;
+    }
+    if (ta) { ta.value = ''; ta.style.height = 'auto'; }
+    var list = chatOf(f.a);
+    list.push({ role: 'user', text: text, at: Date.now() });
+    if (list.length > 60) list.splice(0, list.length - 60);
+    chatUI.lastUser = text;
+    save();
+    renderChatMsgs();
+
+    var cfg = Groq.cfg();
+    chatUI.busy = true; syncChatUi();
+    var box = $('#cdMsgs');
+    var stream = document.createElement('div');
+    stream.className = 'msg bot is-typing';
+    stream.innerHTML = '<div class="mtext"><span class="tdot"></span><span class="tdot"></span><span class="tdot"></span></div>';
+    box.appendChild(stream);
+    box.scrollTop = box.scrollHeight;
+    var mtext = stream.querySelector('.mtext');
+    var full = '';
+    chatUI.abort = new AbortController();
+
+    Groq.chatStream({
+      key: cfg.key, model: cfg.model, messages: chatMessages(f.p, f.a),
+      signal: chatUI.abort.signal, maxTokens: 700,
+      onDelta: function (d) {
+        full += d;
+        if (mtext && mtext.textContent.indexOf(d) === -1) { /* noop */ }
+        mtext.innerHTML = esc(full).replace(/\n/g, '<br>');
+        box.scrollTop = box.scrollHeight;
+      }
+    }).then(function (res) {
+      chatUI.busy = false; chatUI.abort = null; syncChatUi();
+      var answer = (res && res.text) || full;
+      if (!answer) { if (stream.parentNode) stream.parentNode.removeChild(stream); chatFail('الوكيل مردش بحاجة. جرب تاني.', true); return; }
+      list.push({ role: 'assistant', text: answer, at: Date.now() });
+      if (list.length > 60) list.splice(0, list.length - 60);
+      save();
+      renderChatMsgs();
+      addEvent('«' + f.a.name + '» رد في الشات');
+    }).catch(function (err) {
+      chatUI.busy = false; chatUI.abort = null; syncChatUi();
+      if (stream.parentNode) stream.parentNode.removeChild(stream);
+      if (err && err.name === 'AbortError') {
+        if (full) {
+          list.push({ role: 'assistant', text: full, at: Date.now() });
+          save(); renderChatMsgs();
+        }
+        chatBubble('err', 'اتوقف الرد. اللي اتكتب فوق محفوظ.');
+        return;
+      }
+      var code = err && err.code;
+      if (code === 'rate') chatFail((err.text || 'الحد المجاني خلص مؤقتًا.') + ' — استنى دقيقة وجرب تاني.', true);
+      else if (code === 'auth') chatFail((err.text || 'المفتاح مرفوض.') , false);
+      else chatFail((err && err.text) || 'مش قادر أكمل الرد.', true);
     });
   }
 
@@ -811,6 +1394,10 @@
       if (upBtn) { ev.stopPropagation(); pickExpensesFile(upBtn.getAttribute('data-upload')); return; }
       var resBtn = ev.target.closest('[data-result]');
       if (resBtn) { ev.stopPropagation(); openResult(resBtn.getAttribute('data-result')); return; }
+      var chatBtn = ev.target.closest('[data-chat]');
+      if (chatBtn) { ev.stopPropagation(); openChat(chatBtn.getAttribute('data-chat')); return; }
+      var arow = ev.target.closest('[data-agent]');
+      if (arow) { ev.stopPropagation(); openAgentSheet(arow.getAttribute('data-agent')); return; }
       var item = ev.target.closest('.proj');
       if (item) select(item.getAttribute('data-id'));
     });
@@ -836,6 +1423,27 @@
       var pf = state.pending;
       openApproval({ projectName: pf.projectName, agentName: pf.agentName, role: pf.role, kind: pf.kind, tracks: pf.tracks, touch: pf.touch });
     });
+
+    var cs = $('#chatSend');
+    if (cs) cs.addEventListener('click', function () { sendChat(); });
+    var cst = $('#chatStop');
+    if (cst) cst.addEventListener('click', stopChat);
+    var ccl = $('#cdClose');
+    if (ccl) ccl.addEventListener('click', closeChat);
+    var cclear = $('#cdClear');
+    if (cclear) cclear.addEventListener('click', clearChat);
+    var ccfg = $('#cdCfg');
+    if (ccfg) ccfg.addEventListener('click', openSettings);
+    var ta = $('#chatText');
+    if (ta) {
+      ta.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); sendChat(); }
+      });
+      ta.addEventListener('input', function () {
+        ta.style.height = 'auto';
+        ta.style.height = Math.min(110, ta.scrollHeight) + 'px';
+      });
+    }
 
     var hint = $('#hint');
     if (isPhone() && hint) hint.textContent = 'اضغط على أي غرفة لعرضها · اسحب للدوران';
@@ -866,8 +1474,43 @@
     } else {
       $('#glFallback').hidden = false;
     }
+    var chip = $('#syncChip');
+    if (chip) chip.addEventListener('click', openSettings);
+    if (window.Sync) {
+      Sync.onStatus = renderSync;
+      renderSync();
+      window.addEventListener('online', function () {
+        if (Sync.hasSecret()) Sync.flush(syncPayload()).then(function () { renderSync(); });
+      });
+      if (Sync.hasSecret()) {
+        Sync.pull().then(function (r) {
+          if (r && r.ok && r.data && r.data.projects && r.data.projects.length !== undefined) {
+            var remoteAt = Number(r.data.savedAt) || 0;
+            var localAt = Number(state.savedAt) || 0;
+            if (remoteAt > localAt) {
+              var localRuns = state.runs || {}, localChats = state.chats || {}, localMode = state.mode;
+              var next = normalize(r.data);
+              var live = {};
+              next.projects.forEach(function (p) { p.agents.forEach(function (a) { live[a.id] = true; }); });
+              next.runs = {};
+              Object.keys(localRuns).forEach(function (k) { if (live[k]) next.runs[k] = localRuns[k]; });
+              next.chats = {};
+              Object.keys(localChats).forEach(function (k) { if (live[k]) next.chats[k] = localChats[k]; });
+              next.mode = localMode;
+              next.savedAt = remoteAt;
+              state = next;
+              try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+              window.__office.state = state;
+              renderAll(); renderSync();
+              toast('تم تحديث المكتب من السحابة');
+            }
+          }
+          renderSync();
+        });
+      }
+    }
     renderAll();
-    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed };
+    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet };
     window.__office.state = state;
     setInterval(function () { renderEvents(); }, 60000);
   }
