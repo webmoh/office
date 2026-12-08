@@ -107,16 +107,16 @@
   }
 
   window.addEventListener('online', function () {
-    if (readSecret()) setStatus('stale');
+    if (readSecret()) { setStatus('stale'); rtConnect(); }
   });
 
   api.hasSecret = function () { return !!readSecret(); };
   api.getSecret = function () { return readSecret(); };
   api.setSecret = function (s) {
     writeSecret(s);
-    if (s) setStatus('stale'); else setStatus('off');
+    if (s) { setStatus('stale'); rtConnect(); } else { setStatus('off'); api.rt.close(); }
   };
-  api.clear = function () { writeSecret(''); setStatus('off'); };
+  api.clear = function () { writeSecret(''); setStatus('off'); api.rt.close(); };
   api.status = function () { return status; };
   api.lastOk = function () { return lastOk; };
   api.pull = pull;
@@ -124,6 +124,108 @@
   api.flush = flush;
   api.retry = retryNow;
   api.url = URL;
+
+  /* ---- realtime (Supabase Realtime broadcast, channel derived from the secret) ---- */
+  var RT_ID = Math.random().toString(36).slice(2, 10);
+  var RT = { ws: null, live: false, state: 'off', ref: 0, joinRef: '1', topic: '', tries: 0, hb: null, want: false, last: null, onRemote: null, log: [] };
+
+  function hexOf(buf) {
+    var b = new Uint8Array(buf), out = '';
+    for (var i = 0; i < b.length; i++) out += ('0' + b[i].toString(16)).slice(-2);
+    return out;
+  }
+  function channelFor(secret) {
+    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
+      var enc = new TextEncoder().encode('msb-sync-v1:' + secret);
+      return crypto.subtle.digest('SHA-256', enc).then(function (d) { return 'msb-' + hexOf(d).slice(0, 32); })
+        .catch(function () { return 'msb-fb-' + hexOf(new TextEncoder().encode(secret)).slice(0, 12); });
+    }
+    return Promise.resolve('msb-fb-' + hexOf(new TextEncoder().encode(secret)).slice(0, 12));
+  }
+  function rtSet(s) {
+    if (RT.state === s) return;
+    RT.state = s;
+    if (typeof api.onRt === 'function') { try { api.onRt(s); } catch (e) {} }
+  }
+  function rtFrame(o) { try { RT.ws.send(JSON.stringify(o)); } catch (e) {} }
+  function rtJoin() {
+    RT.ref++;
+    RT.joinRef = String(RT.ref);
+    rtFrame({
+      topic: RT.topic, event: 'phx_join', ref: RT.joinRef, join_ref: RT.joinRef,
+      payload: { config: { broadcast: { self: false }, presence: { key: '' }, postgres_changes: [] }, access_token: ANON }
+    });
+    if (RT.hb) clearInterval(RT.hb);
+    RT.hb = setInterval(function () {
+      if (!RT.ws || RT.ws.readyState !== 1) return;
+      RT.ref++;
+      rtFrame({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(RT.ref) });
+    }, 25000);
+  }
+  function rtDown() {
+    RT.live = false;
+    if (RT.hb) { clearInterval(RT.hb); RT.hb = null; }
+    try { if (RT.ws) RT.ws.close(); } catch (e) {}
+    RT.ws = null;
+    rtSet(RT.want && readSecret() ? 'stale' : 'off');
+    if (!RT.want || !readSecret()) return;
+    RT.tries++;
+    var wait = Math.min(15000, 800 * Math.pow(1.7, Math.min(RT.tries, 6)));
+    setTimeout(function () { if (RT.want && !RT.ws) rtConnect(); }, wait);
+  }
+  function rtConnect() {
+    var secret = readSecret();
+    if (!secret) { RT.want = false; rtDown(); rtSet('off'); return; }
+    RT.want = true;
+    if (RT.ws && (RT.ws.readyState === 0 || RT.ws.readyState === 1)) return;
+    rtSet('connecting');
+    channelFor(secret).then(function (topic) {
+      RT.topic = 'realtime:' + topic;
+      var url = URL.replace('https://', 'wss://') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(ANON) + '&vsn=1.0.0';
+      var ws;
+      try { ws = new WebSocket(url); } catch (e) { rtSet('off'); return; }
+      RT.ws = ws;
+      ws.onopen = function () { RT.tries = 0; rtJoin(); };
+      ws.onmessage = function (ev) {
+        var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+        RT.log.push((m.event || '?') + ':' + (m.topic || '') + ':' + ((m.payload && m.payload.status) || ''));
+        if (RT.log.length > 20) RT.log.shift();
+        if (m.event === 'phx_reply' && m.payload && m.payload.status === 'ok' && m.topic === RT.topic) {
+          RT.live = true; rtSet('live');
+          if (RT.last) { var l = RT.last; RT.last = null; rtPost(l); }
+          return;
+        }
+        if (m.event === 'broadcast' && m.payload && m.payload.event === 'state') {
+          var d = m.payload.payload || {};
+          if (d.from && d.from === RT_ID) return;
+          if (typeof RT.onRemote === 'function') { try { RT.onRemote(d); } catch (e) {} }
+          return;
+        }
+        if (m.event === 'phx_error' || m.event === 'phx_close') rtDown();
+      };
+      ws.onclose = function () { rtDown(); };
+      ws.onerror = function () { rtDown(); };
+    });
+  }
+  function rtPost(msg) {
+    if (!RT.ws || RT.ws.readyState !== 1 || !RT.live) { RT.last = msg; return; }
+    RT.ref++;
+    rtFrame({
+      topic: RT.topic, event: 'broadcast', ref: String(RT.ref), join_ref: RT.joinRef,
+      payload: { type: 'broadcast', event: 'state', payload: msg }
+    });
+  }
+
+  api.rt = {
+    id: RT_ID,
+    state: function () { return RT.state; },
+    onRemote: function (fn) { RT.onRemote = fn; },
+    send: rtPost,
+    connect: rtConnect,
+    debug: function () { return { state: RT.state, topic: RT.topic, log: RT.log.slice(-8), ready: RT.ws ? RT.ws.readyState : -1 }; },
+    close: function () { RT.want = false; rtDown(); }
+  };
+  api.onRt = null;
 
   window.Sync = api;
 })();
