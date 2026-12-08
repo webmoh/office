@@ -389,6 +389,60 @@
     return out;
   }
 
+  /* ---------------- owner avatar (scene only, never an agent) ---------------- */
+  var OWNER = { style: 'suit', hex: 0xffd166, suit: 0x22334f, suit2: 0x4d6584 };
+
+  function ownerRing(g, radius, y) {
+    var ring = new THREE.Mesh(new THREE.RingGeometry(radius, radius + 0.07, 48),
+      new THREE.MeshBasicMaterial({ color: OWNER.hex, transparent: true, opacity: 0.5, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(0, y, 0);
+    g.add(ring);
+    return ring;
+  }
+
+  function buildOwnerFigure(g, accent) {
+    var grp = new THREE.Group();
+    var goldMat = new THREE.MeshStandardMaterial({ color: OWNER.hex, emissive: OWNER.hex, emissiveIntensity: 0.6, roughness: 0.32, metalness: 0.6 });
+    if (OWNER.style === 'seat') {
+      var chairMat = mat(0x3a3222, { roughness: 0.8, metalness: 0.25 });
+      var rug = box(1.5, 0.02, 1.15, new THREE.MeshStandardMaterial({ color: OWNER.hex, emissive: OWNER.hex, emissiveIntensity: 0.18, roughness: 0.85 }));
+      rug.position.set(0, 0.015, -0.1); grp.add(rug);
+      var back = box(0.62, 0.86, 0.1, chairMat);
+      back.position.set(0, 0.6, 0.36); back.castShadow = true; grp.add(back);
+      var rim = box(0.66, 0.06, 0.12, goldMat);
+      rim.position.set(0, 1.02, 0.36); grp.add(rim);
+      var post = box(0.1, 0.44, 0.1, mat(0x1c2532, { roughness: 0.7 }));
+      post.position.set(0, 0.2, 0.36); grp.add(post);
+      var seatPad = box(0.54, 0.08, 0.48, chairMat);
+      seatPad.position.set(0, 0.42, 0.12); grp.add(seatPad);
+      var fig = buildFigure({ mode: 'human', look: 'man', accent: accent, color: OWNER.suit2, sc: 1.06 });
+      fig.group.position.set(0, -0.12, 0.1);
+      fig.group.rotation.y = Math.PI;
+      grp.add(fig.group);
+      var bb0 = new THREE.Box3().setFromObject(fig.group);
+      var badge = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), goldMat);
+      badge.position.set(0.13, bb0.min.y + (bb0.max.y - bb0.min.y) * 0.62, 0.2);
+      grp.add(badge);
+      return grp;
+    }
+    var fig2 = buildFigure({ mode: 'human', look: 'man', accent: accent, color: OWNER.suit, sc: 1.24 });
+    grp.add(fig2.group);
+    var bb = new THREE.Box3().setFromObject(fig2.group);
+    var h = bb.max.y - bb.min.y;
+    var chestY = bb.min.y + h * 0.63;
+    var shirt = box(0.15, h * 0.2, 0.05, mat(0xe9eef6, { roughness: 0.8 }));
+    shirt.position.set(0, chestY, 0.17); grp.add(shirt);
+    var tie = box(0.055, h * 0.19, 0.03, goldMat);
+    tie.position.set(0, chestY, 0.2); grp.add(tie);
+    var star = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), new THREE.MeshStandardMaterial({ color: OWNER.hex, emissive: OWNER.hex, emissiveIntensity: 1.4, roughness: 0.25, metalness: 0.4 }));
+    star.position.set(0, bb.max.y + 0.22, 0);
+    star.rotation.y = Math.PI / 4;
+    grp.add(star);
+    ownerRing(grp, 0.4, 0.01);
+    return grp;
+  }
+
   /* ---------------- owner desk + meeting hall ---------------- */
   var HALL_MAX = 15, HALL_TABLE = { w: 6.2, d: 1.3 };
   function hallSeats() {
@@ -421,6 +475,12 @@
       chair.position.set(0, 0.46, 0.5); chair.castShadow = true; g.add(chair);
       var back = box(0.5, 0.5, 0.08, mat(0x46506a, { roughness: 0.75 }));
       back.position.set(0, 0.72, 0.72); g.add(back);
+      if (OWNER.style !== 'off') {
+        var of = buildOwnerFigure(g, 0xf2c14a);
+        if (OWNER.style === 'seat') { of.position.set(0.02, 0.34, 0.16); of.rotation.y = Math.PI; }
+        else { of.position.set(-1.18, 0.34, 0.22); of.rotation.y = 0.42; }
+        g.add(of);
+      }
       return;
     }
     // meeting hall: one long table for up to 15, seats both sides, a wall screen
@@ -986,6 +1046,13 @@
         });
       });
     },
+    setOwnerStyle: function (v) {
+      var next = (v === 'seat' || v === 'suit' || v === 'off') ? v : 'suit';
+      if (next === OWNER.style) return OWNER.style;
+      OWNER.style = next; R.sig = ''; R.shape = '';
+      return OWNER.style;
+    },
+    ownerStyle: function () { return OWNER.style; },
     setFigureMode: function (m) {
       var next = (m === 'figures' || m === 'avatar' || m === 'human') ? m : 'human';
       if (next === FIG.mode) return FIG.mode;
