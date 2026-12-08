@@ -132,6 +132,185 @@
     return out;
   }
 
+  /* ---------------- agent figures: 3 looks × 4 types ---------------- */
+  var FIG = { mode: 'human' };
+  var LOOK_KEYS = ['man', 'young', 'woman', 'youngWoman'];
+  var LOOK_LABEL = { man: 'راجل', young: 'شاب', woman: 'سيدة', youngWoman: 'شابة' };
+  var LOOK_STYLE = {
+    man:        { hs: 1.00, hair: 'short', skirt: false, hairColor: 0x24272f, skin: 0xe6d3bb },
+    young:      { hs: 0.92, hair: 'short', skirt: false, hairColor: 0x1a1d24, skin: 0xefdec9 },
+    woman:      { hs: 0.96, hair: 'long',  skirt: true,  hairColor: 0x3a2626, skin: 0xe3cdb2 },
+    youngWoman: { hs: 0.89, hair: 'pony',  skirt: true,  hairColor: 0x2b2130, skin: 0xf0dfca }
+  };
+  var AGENT_COLORS = [0x4ad6c0, 0x5aa9ff, 0xf2b544, 0xd97cf0, 0x8ce08a, 0xff9a6b, 0x9fb0c9];
+  function hexStr(n) { return '#' + ('000000' + (n >>> 0).toString(16)).slice(-6); }
+
+  var _portraitCache = {};
+  function portraitCanvas(look, accent) {
+    var st = LOOK_STYLE[look] || LOOK_STYLE.man;
+    var c = document.createElement('canvas');
+    c.width = c.height = 128;
+    var x = c.getContext('2d');
+    var ring = hexStr(accent || 0x38d6b6);
+    var skin = hexStr(st.skin);
+    var hair = hexStr(st.hairColor);
+    x.clearRect(0, 0, 128, 128);
+    x.beginPath(); x.arc(64, 64, 60, 0, Math.PI * 2); x.closePath();
+    x.fillStyle = '#101d29'; x.fill();
+    x.lineWidth = 7; x.strokeStyle = ring; x.stroke();
+    x.save();
+    x.beginPath(); x.arc(64, 64, 56, 0, Math.PI * 2); x.clip();
+    // shoulders
+    x.fillStyle = ring;
+    x.beginPath(); x.moveTo(14, 128); x.quadraticCurveTo(64, 74, 114, 128); x.closePath(); x.fill();
+    // neck
+    x.fillStyle = skin; x.fillRect(56, 82, 16, 18);
+    // long hair behind the face
+    if (st.hair !== 'short') {
+      x.fillStyle = hair;
+      x.beginPath(); x.ellipse(64, 66, 33, 40, 0, 0, Math.PI * 2); x.fill();
+    }
+    // head
+    x.fillStyle = skin;
+    x.beginPath(); x.ellipse(64, 62, 25, 29, 0, 0, Math.PI * 2); x.fill();
+    // hair on top
+    x.fillStyle = hair;
+    if (st.hair === 'short') {
+      x.beginPath(); x.ellipse(64, 46, 26, 18, 0, Math.PI, Math.PI * 2); x.fill();
+      x.fillRect(38, 44, 52, 7);
+    } else if (st.hair === 'long') {
+      x.beginPath(); x.ellipse(64, 44, 27, 20, 0, Math.PI, Math.PI * 2); x.fill();
+      x.beginPath(); x.moveTo(37, 52); x.quadraticCurveTo(34, 96, 40, 104); x.lineTo(48, 100); x.quadraticCurveTo(43, 74, 46, 52); x.fill();
+      x.beginPath(); x.moveTo(91, 52); x.quadraticCurveTo(94, 96, 88, 104); x.lineTo(80, 100); x.quadraticCurveTo(85, 74, 82, 52); x.fill();
+    } else {
+      x.beginPath(); x.ellipse(64, 44, 26, 19, 0, Math.PI, Math.PI * 2); x.fill();
+      x.beginPath(); x.arc(96, 52, 12, 0, Math.PI * 2); x.fill();
+    }
+    // eyes + smile
+    x.fillStyle = '#20262f';
+    x.beginPath(); x.arc(55, 63, 3.1, 0, Math.PI * 2); x.fill();
+    x.beginPath(); x.arc(73, 63, 3.1, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = '#8a5a4e'; x.lineWidth = 2.4; x.lineCap = 'round';
+    x.beginPath(); x.arc(64, 72, 7, 0.35 * Math.PI, 0.65 * Math.PI); x.stroke();
+    x.restore();
+    return c;
+  }
+  function portraitTexture(look, accent) {
+    var key = look + ':' + accent;
+    if (_portraitCache[key]) return _portraitCache[key];
+    var t = new THREE.CanvasTexture(portraitCanvas(look, accent));
+    t.needsUpdate = true;
+    _portraitCache[key] = t;
+    return t;
+  }
+  function portraitDataURL(look, accent) {
+    try { return portraitCanvas(look, accent).toDataURL('image/png'); } catch (e) { return ''; }
+  }
+
+  function buildFigure(o) {
+    var mode = o.mode || 'human';
+    var st = LOOK_STYLE[o.look] || LOOK_STYLE.man;
+    var base = o.sc || 1;
+    var sc = base * st.hs;
+    var accent = o.accent || 0x38d6b6;
+    var hex = o.hex || accent;
+    var g = new THREE.Group();
+    var skinMat = mat(st.skin, { roughness: 0.85 });
+    var hairMat = mat(st.hairColor, { roughness: 0.9 });
+    var body = new THREE.Object3D(), head = new THREE.Object3D(), arm = new THREE.Object3D();
+
+    if (mode === 'avatar') {
+      var sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: portraitTexture(o.look, o.color || accent), transparent: true, depthWrite: false, depthTest: true
+      }));
+      var ss = 0.86 * base;
+      sp.scale.set(ss, ss, 1);
+      sp.position.y = 1.34 * base;
+      g.add(sp);
+      var post = box(0.035, 0.62, 0.035, mat(0x2a3646, { roughness: 0.7 }));
+      post.position.y = 0.86; g.add(post);
+    } else if (mode === 'figures') {
+      var col = (o.color != null ? o.color : (o.fallbackColor != null ? o.fallbackColor : accent));
+      var bodyMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, metalness: 0.08 });
+      body = new THREE.Mesh(new THREE.CapsuleGeometry(0.17 * sc, 0.30 * sc, 4, 12), bodyMat);
+      body.position.y = 0.84 * sc; body.castShadow = true; g.add(body);
+      var legs = new THREE.Mesh(new THREE.CylinderGeometry(0.125 * sc, 0.145 * sc, 0.52 * sc, 10), mat(0x2f3a4a, { roughness: 0.85 }));
+      legs.position.y = 0.27 * sc; legs.castShadow = true; g.add(legs);
+      if (st.skirt) {
+        var skirt = new THREE.Mesh(new THREE.ConeGeometry(0.245 * sc, 0.36 * sc, 12), bodyMat);
+        skirt.position.y = 0.60 * sc; skirt.castShadow = true; g.add(skirt);
+      }
+      head = new THREE.Mesh(new THREE.SphereGeometry(0.185 * sc, 18, 14), skinMat);
+      head.position.y = 1.20 * sc; head.castShadow = true; g.add(head);
+      var cap = new THREE.Mesh(new THREE.SphereGeometry(0.193 * sc, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), hairMat);
+      cap.position.y = 1.205 * sc; g.add(cap);
+      if (st.hair !== 'short') {
+        var backHair = box(0.235 * sc, 0.30 * sc, 0.10 * sc, hairMat);
+        backHair.position.set(0, 1.06 * sc, 0.12 * sc); g.add(backHair);
+      }
+      var lamp = new THREE.Mesh(new THREE.SphereGeometry(0.05 * sc, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: hex, emissiveIntensity: 1, roughness: 0.4 }));
+      lamp.position.set(0.105 * sc, 0.98 * sc, -0.155 * sc); g.add(lamp);
+      arm = new THREE.Group(); arm.position.set(0.205 * sc, 0.96 * sc, 0);
+      var armMesh = box(0.085 * sc, 0.27 * sc, 0.085 * sc, bodyMat);
+      armMesh.position.y = -0.135 * sc; armMesh.castShadow = true; arm.add(armMesh);
+      g.add(arm);
+    } else {
+      // low-poly person: one project colour, head + torso + two arms + legs
+      var uni = new THREE.MeshStandardMaterial({ color: (o.color != null ? o.color : accent), roughness: 0.6, metalness: 0.06 });
+      var dark = mat(0x2b3442, { roughness: 0.85 });
+      var legL = box(0.085 * sc, 0.58 * sc, 0.10 * sc, dark);
+      legL.position.set(-0.075 * sc, 0.29 * sc, 0); legL.castShadow = true; g.add(legL);
+      var legR = legL.clone(); legR.position.x = 0.075 * sc; g.add(legR);
+      if (st.skirt) {
+        var sk2 = new THREE.Mesh(new THREE.ConeGeometry(0.255 * sc, 0.42 * sc, 12), uni);
+        sk2.position.y = 0.56 * sc; sk2.castShadow = true; g.add(sk2);
+      }
+      var torso = new THREE.Mesh(new THREE.CylinderGeometry(0.155 * sc, 0.20 * sc, 0.44 * sc, 10), uni);
+      torso.position.y = 0.96 * sc; torso.castShadow = true; g.add(torso);
+      var neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05 * sc, 0.055 * sc, 0.08 * sc, 8), skinMat);
+      neck.position.y = 1.20 * sc; g.add(neck);
+      head = new THREE.Mesh(new THREE.SphereGeometry(0.165 * sc, 16, 12), skinMat);
+      head.position.y = 1.31 * sc; head.castShadow = true; g.add(head);
+      var cap2 = new THREE.Mesh(new THREE.SphereGeometry(0.172 * sc, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.54), hairMat);
+      cap2.position.y = 1.315 * sc; g.add(cap2);
+      if (st.hair === 'long') {
+        var bh = box(0.215 * sc, 0.30 * sc, 0.09 * sc, hairMat);
+        bh.position.set(0, 1.17 * sc, 0.105 * sc); g.add(bh);
+      } else if (st.hair === 'pony') {
+        var pony = new THREE.Mesh(new THREE.SphereGeometry(0.085 * sc, 10, 8), hairMat);
+        pony.position.set(0, 1.22 * sc, 0.15 * sc); g.add(pony);
+      }
+      arm = new THREE.Group(); arm.position.y = 1.12 * sc;
+      var armL = box(0.075 * sc, 0.34 * sc, 0.085 * sc, uni);
+      armL.position.set(-0.205 * sc, -0.17 * sc, 0); armL.castShadow = true; arm.add(armL);
+      var armR = box(0.075 * sc, 0.34 * sc, 0.085 * sc, uni);
+      armR.position.set(0.205 * sc, -0.17 * sc, 0); armR.castShadow = true; arm.add(armR);
+      g.add(arm);
+      var lamp2 = new THREE.Mesh(new THREE.SphereGeometry(0.045 * sc, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: hex, emissiveIntensity: 1, roughness: 0.4 }));
+      lamp2.position.set(0.11 * sc, 1.02 * sc, -0.16 * sc); g.add(lamp2);
+    }
+
+    if (o.manager) {
+      var crownMat = new THREE.MeshStandardMaterial({
+        color: 0xf2c14a, emissive: 0xc08f1c, emissiveIntensity: 0.65, roughness: 0.34, metalness: 0.45
+      });
+      var crown = new THREE.Group();
+      var band = box(0.26 * base, 0.05 * base, 0.09 * base, crownMat);
+      crown.add(band);
+      [-0.085, 0, 0.085].forEach(function (dx) {
+        var spike = new THREE.Mesh(new THREE.ConeGeometry(0.04 * base, 0.10 * base, 4), crownMat);
+        spike.position.set(dx * base, 0.072 * base, 0);
+        crown.add(spike);
+      });
+      crown.position.set(0, mode === 'avatar' ? 1.80 * base : 1.47 * base, 0);
+      crown.name = 'crown';
+      g.add(crown);
+    }
+    return { group: g, body: body, head: head, arm: arm, scale: sc };
+  }
+
   /* ---------------- one desk (one agent) ---------------- */
   function deskUnit(parent, o) {
     var hex = STATUS_HEX[o.status] || 0x38d6b6;
@@ -173,44 +352,22 @@
     pole.position.y = 0.24; chair.add(pole);
     grp.add(chair);
     var sc = o.manager ? 1.14 : 0.9;
-    var agent = new THREE.Group();
-    var wx = (o.ox || 0) + o.x, wz = (o.oz || 0) + o.z + cz + 0.05;
-    agent.position.set(wx, 0, wz);
-    var bodyMat = new THREE.MeshStandardMaterial({ color: o.accent || 0x38d6b6, roughness: 0.55, metalness: 0.1 });
-    var body = new THREE.Mesh(new THREE.CapsuleGeometry(0.165 * sc, 0.3 * sc, 4, 12), bodyMat);
-    body.position.y = 0.78 * sc; body.castShadow = true; agent.add(body);
-    var head = new THREE.Mesh(new THREE.SphereGeometry(0.185 * sc, 18, 14), mat(0xe8d6c0, { roughness: 0.75 }));
-    head.position.y = 1.16 * sc; head.castShadow = true; agent.add(head);
-    var visor = box(0.26 * sc, 0.07, 0.06, new THREE.MeshStandardMaterial({
-      color: 0x0b1220, emissive: hex, emissiveIntensity: 0.9, roughness: 0.4
-    }));
-    visor.position.set(0, 1.18 * sc, -0.16 * sc);
-    agent.add(visor);
-    // one arm, so idle / working / waiting poses read differently
-    var armPivot = new THREE.Group();
-    armPivot.position.set(0.2 * sc, 0.92 * sc, 0);
-    var armMesh = box(0.09 * sc, 0.26 * sc, 0.09 * sc, bodyMat);
-    armMesh.position.y = -0.12 * sc;
-    armMesh.castShadow = true;
-    armPivot.add(armMesh);
-    agent.add(armPivot);
-    if (o.manager) {
-      // manager marker: a small gold crown over the head, so it reads even alone
-      var crownMat = new THREE.MeshStandardMaterial({
-        color: 0xf2c14a, emissive: 0xc08f1c, emissiveIntensity: 0.65, roughness: 0.34, metalness: 0.45
-      });
-      var crown = new THREE.Group();
-      var band = box(0.26 * sc, 0.05 * sc, 0.09 * sc, crownMat);
-      crown.add(band);
-      [-0.085, 0, 0.085].forEach(function (dx) {
-        var spike = new THREE.Mesh(new THREE.ConeGeometry(0.04 * sc, 0.10 * sc, 4), crownMat);
-        spike.position.set(dx * sc, 0.072 * sc, 0);
-        crown.add(spike);
-      });
-      crown.position.set(0, 1.16 * sc + 0.255 * sc, 0);
-      crown.name = 'crown';
-      agent.add(crown);
+    var mode = FIG.mode;
+    var fig = buildFigure({ mode: mode, look: o.look, accent: o.accent, color: o.color, hex: hex, sc: sc, manager: o.manager });
+    var agent = fig.group;
+    var body = fig.body, head = fig.head, armPivot = fig.arm;
+    var wx, wz;
+    if (mode === 'avatar') {
+      chair.visible = true;
+      wx = (o.ox || 0) + o.x;
+      wz = (o.oz || 0) + o.z - d * 0.02;
+    } else {
+      // standing at their own desk, so they read as people, not pods
+      chair.visible = false;
+      wx = (o.ox || 0) + o.x + 0.15;
+      wz = (o.oz || 0) + o.z + d / 2 + 0.30;
     }
+    agent.position.set(wx, 0, wz);
     R.actorsLayer.add(agent);
     parent.add(grp);
     return {
@@ -406,7 +563,7 @@
       platEdge.position.set(0, 0.245, -0.09);
       g.add(platEdge);
 
-      var head = deskUnit(g, { x: 0, z: -0.92, w: 2.05, d: 0.95, manager: true, accent: accent, status: mgr.status, ox: x, oz: z });
+      var head = deskUnit(g, { x: 0, z: -0.92, w: 2.05, d: 0.95, manager: true, accent: accent, status: mgr.status, look: mgr.look, color: mgr.color, ox: x, oz: z });
       head.roomId = room.id;
       slot.avatars.push(head.avatar); slot.screens.push(head.screenMat);
       slot.desks.push({ x: head.deskX, z: head.deskZ, w: 2.05, d: 0.95, manager: true });
@@ -419,7 +576,7 @@
       spots.forEach(function (sp, k) {
         var a = specs[k];
         if (!a) return;
-        var u = deskUnit(g, { x: sp.x, z: sp.z, w: sw, d: sd, manager: false, accent: accent, status: a.status, ox: x, oz: z });
+        var u = deskUnit(g, { x: sp.x, z: sp.z, w: sw, d: sd, manager: false, accent: accent, status: a.status, look: a.look, color: a.color, ox: x, oz: z });
         u.roomId = room.id;
         slot.avatars.push(u.avatar); slot.screens.push(u.screenMat);
         slot.desks.push({ x: u.deskX, z: u.deskZ, w: sw, d: sd, manager: false });
@@ -829,14 +986,26 @@
         });
       });
     },
+    setFigureMode: function (m) {
+      var next = (m === 'figures' || m === 'avatar' || m === 'human') ? m : 'human';
+      if (next === FIG.mode) return FIG.mode;
+      FIG.mode = next; R.sig = ''; R.shape = '';
+      return FIG.mode;
+    },
+    figureMode: function () { return FIG.mode; },
+    portraitDataURL: portraitDataURL,
+    lookKeys: function () { return LOOK_KEYS.slice(); },
+    lookLabels: function () { return LOOK_LABEL; },
     setRooms: function (rooms) {
       var sig = rooms.map(function (r) {
-        return r.id + ':' + r.status + ':' + r.accent + ':' + (r.empty ? 1 : 0) + ':' +
-          (r.agents || []).map(function (a) { return a.id + a.status + (a.manager ? 'M' : 'S'); }).join(',');
+        return r.id + ':' + r.status + ':' + r.accent + ':' + (r.empty ? 1 : 0) + ':' + FIG.mode + ':' +
+          (r.agents || []).map(function (a) { return a.id + a.status + (a.manager ? 'M' : 'S') + (a.look || ''); }).join(',');
       }).join('|');
       if (sig === R.sig) return;
       var shape = rooms.map(function (r) {
-        return r.id + ':' + (r.agents || []).map(function (a) { return a.id; }).join(',');
+        return r.id + ':' + r.accent + ':' + (r.agents || []).map(function (a) {
+          return a.id + ':' + (a.look || '') + ':' + (a.color == null ? '-' : a.color);
+        }).join(',');
       }).join('|');
       var structural = shape !== R.shape;
       R.shape = shape;
