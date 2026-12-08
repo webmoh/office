@@ -116,7 +116,7 @@
           status: STATUS[a.status] ? a.status : (STATUS[x.status] ? x.status : 'active'),
           parentId: a.parentId || null,
           tasks: Array.isArray(a.tasks) ? a.tasks.map(function (t, k) {
-            return { id: t.id || ('t' + k + Math.random().toString(36).slice(2, 5)), text: String(t.text || ''), done: !!t.done };
+            return { id: t.id || ('t' + k + Math.random().toString(36).slice(2, 5)), text: String(t.text || ''), done: !!t.done, dep: t.dep || null };
           }) : [],
           results: Array.isArray(a.results) ? a.results.slice(0, 20) : []
         };
@@ -286,6 +286,16 @@
     return best;
   }
   function isExpenses(a) { return !!(a && a.kind === 'expenses'); }
+  function activityOf(a) {
+    var open = (a && a.tasks ? a.tasks : []).filter(function (t) { return !t.done; });
+    return open.length ? 'working' : 'idle';
+  }
+  function syncActivity() {
+    if (!window.OfficeScene || !OfficeScene.setActivity) return;
+    state.projects.forEach(function (p) {
+      agentsOf(p).forEach(function (a) { OfficeScene.setActivity(a.id, activityOf(a)); });
+    });
+  }
   function statusOf(p) { return STATUS[p.status] ? p.status : 'active'; }
   function chatOf(a) {
     state.chats = state.chats || {};
@@ -347,11 +357,12 @@
       var rows = tree.map(function (row) {
         var a = row.a, ast = STATUS[a.status] || STATUS.active;
         var run = agentRun(a);
+        var askName = (ui.asking && ui.asking[a.id]) || '';
         return '<div class="arow-wrap d' + row.depth + '">' +
-          '<div class="arow' + (ui.selectedAgent === a.id ? ' is-sel' : '') + '" data-agent="' + esc(a.id) + '" role="button" tabindex="0">' +
+          '<div class="arow' + (ui.selectedAgent === a.id ? ' is-sel' : '') + (askName ? ' is-asking' : '') + '" data-agent="' + esc(a.id) + '" role="button" tabindex="0">' +
             '<span class="dot ' + ast.css + '"></span>' +
             '<span class="arow-name">' + esc(a.name) + '</span>' +
-            '<span class="arow-role">' + esc(a.specialism || a.role || '') + '</span>' +
+            '<span class="arow-role">' + esc(askName ? ('بيسأل ' + askName) : (a.specialism || a.role || '')) + '</span>' +
             (run ? '<span class="arow-run" title="فيه نتيجة محفوظة">✓</span>' : '') +
             '<button class="arow-chat" data-chat="' + esc(a.id) + '" title="شات الوكيل" aria-label="شات ' + esc(a.name) + '">' + CHAT_ICON + '</button>' +
           '</div>' + agentActions(a) +
@@ -467,6 +478,7 @@
     });
     rooms.push({ id: 'empty-0', empty: true }, { id: 'empty-1', empty: true });
     OfficeScene.setRooms(rooms);
+    syncActivity();
     OfficeScene.setSelected(ui.selected);
     OfficeScene.setDimmed(ui.search.trim() ? state.projects.filter(function (p) { return !matches(p); }).map(function (p) { return p.id; }) : []);
   }
@@ -487,6 +499,7 @@
     modalRoot.hidden = false;
     modalRoot.className = 'modal-root' + (sheet ? ' is-sheet' : '');
     modalRoot.innerHTML = '<div class="modal' + (sheet ? ' sheet' : '') + '" role="dialog" aria-modal="true">' + html + '</div>';
+    setTimeout(paintAsking, 0);
     modalRoot.onclick = function (ev) { if (ev.target === modalRoot) closeModal(); };
     document.addEventListener('keydown', escClose);
     if (onMount) onMount(modalRoot);
@@ -751,6 +764,8 @@
       return '<div class="task' + (t.done ? ' is-done' : '') + '">' +
         '<button class="task-check" data-toggle="' + esc(t.id) + '" aria-label="تم">' + (t.done ? '✓' : '') + '</button>' +
         '<span class="task-text">' + esc(t.text) + '</span>' +
+        (t.dep ? '<span class="task-dep">مستنية ' + esc((agentById(p, t.dep) || {}).name || 'وكيل') + '</span>' : '') +
+        (!t.done && a.id !== (managerOf(p) || {}).id ? '<button class="task-follow" data-follow="' + esc(t.id) + '">متابعة</button>' : '') +
         '<button class="task-del" data-del="' + esc(t.id) + '" aria-label="حذف">✕</button>' +
       '</div>';
     }).join('') : '<p class="hintline">مفيش مهام مسجّلة للوكيل ده.</p>';
@@ -766,11 +781,19 @@
         (kids.length ? '<div class="sh-row"><span class="sh-label">تحته</span><span class="sh-val">' + esc(kids.map(function (k) { return k.name; }).join('، ')) + '</span></div>' : '') +
         '<div class="sh-row"><span class="sh-label">الحالة</span>' +
           '<select class="status-select st-' + ast.css + '" id="agStatus">' + opts + '</select></div>' +
+        '<p class="ask-line" id="agAskLine" hidden></p>' +
         (a.tracks ? '<p class="sh-note">' + esc(a.tracks) + '</p>' : '') +
         '<div class="field"><label>مسموح يلمس</label>' + touchChips(a.touch) + '</div>' +
         '<div class="field"><label>مهامه</label>' +
           '<div class="tasks" id="agTasks">' + tasks + '</div>' +
-          '<div class="task-add"><input id="agTaskNew" type="text" placeholder="مهمة جديدة للوكيل"/><button class="btn btn-mini" id="agTaskAdd">إضافة</button></div>' +
+          '<div class="task-add"><input id="agTaskNew" type="text" placeholder="مهمة جديدة للوكيل"/>' +
+            '<select id="agTaskDep" aria-label="مستنية نتيجة مين">' +
+              '<option value="">مش مستنية حد</option>' +
+              agentsOf(p).filter(function (x) { return x.id !== a.id; }).map(function (x) {
+                return '<option value="' + esc(x.id) + '">مستنية نتيجة ' + esc(x.name) + '</option>';
+              }).join('') +
+            '</select>' +
+            '<button class="btn btn-mini" id="agTaskAdd">إضافة</button></div>' +
         '</div>' +
         '<div class="field"><label>نتايجه</label>' + results +
           (run ? '<button class="btn btn-mini" id="agResult">افتح آخر نتيجة · ' + esc(hhmm(run.at)) + '</button>' : '') +
@@ -797,14 +820,43 @@
       $('#agTaskAdd', root).addEventListener('click', function () {
         var v = $('#agTaskNew', root).value.trim();
         if (!v) return;
-        a.tasks.push({ id: 't' + Date.now().toString(36), text: v, done: false });
+        var depSel = $('#agTaskDep', root);
+        var dep = depSel ? (depSel.value || null) : null;
+        a.tasks.push({ id: 't' + Date.now().toString(36), text: v, done: false, dep: dep });
+        var mgr = managerOf(p);
+        if (window.OfficeScene && OfficeScene.handoff) {
+          if (dep) {
+            OfficeScene.handoff(a.id, dep, { wait: 2400 });
+            var dp = agentById(p, dep);
+            addEvent('«' + a.name + '» راح لـ«' + (dp ? dp.name : 'وكيل') + '» يستنى نتيجته قبل ما يكمّل «' + v + '»');
+          } else if (mgr && mgr.id !== a.id) {
+            OfficeScene.handoff(mgr.id, a.id, { wait: 1800 });
+            addEvent('«' + mgr.name + '» راح لـ«' + a.name + '» يسلّمه مهمة: ' + v);
+          } else {
+            addEvent('«' + a.name + '» بدأ يشتغل على: ' + v);
+          }
+        }
         save(); closeModal(); renderAll(); openAgentSheet(id);
       });
       root.addEventListener('click', function (ev) {
+        var f = ev.target.closest('[data-follow]');
+        if (f) {
+          var fid = f.getAttribute('data-follow');
+          var task = null;
+          a.tasks.forEach(function (x) { if (x.id === fid) task = x; });
+          var mgr2 = managerOf(p);
+          if (mgr2 && mgr2.id !== a.id && window.OfficeScene && OfficeScene.handoff) {
+            OfficeScene.handoff(mgr2.id, a.id, { wait: 2200 });
+            addEvent('«' + mgr2.name + '» راح لـ«' + a.name + '» يتابع مهمة واقفة' + (task ? ': ' + task.text : ''));
+          }
+          save(); closeModal(); renderAll(); openAgentSheet(id);
+          return;
+        }
         var t = ev.target.closest('[data-toggle]');
         if (t) {
           var tid = t.getAttribute('data-toggle');
           a.tasks.forEach(function (x) { if (x.id === tid) x.done = !x.done; });
+          if (window.OfficeScene && OfficeScene.setActivity) OfficeScene.setActivity(a.id, activityOf(a));
           save(); closeModal(); renderAll(); openAgentSheet(id); return;
         }
         var d = ev.target.closest('[data-del]');
@@ -1173,7 +1225,7 @@
   }
 
   /* ---------------- agent chat ---------------- */
-  var chatUI = { agentId: null, busy: false, abort: null, lastUser: '' };
+  var chatUI = { agentId: null, busy: false, abort: null, lastUser: '', asks: 0 };
 
   function chatBrief(p, a) {
     var par = a.parentId ? agentById(p, a.parentId) : null;
@@ -1194,14 +1246,26 @@
       '- متخرجش عن تخصصك. لو الطلب برا شغلك، قول كده بصراحة واقترح مين في المكتب يقدر يساعد.',
       '- متألفش أرقام عن شغله. أي رقم تقوله لازم يكون جاي من رسالة كتبها هو في الشات ده. لو محتاج رقم مش موجود، اطلبه منه.',
       '- لو مش عارف، قول مش عارف.',
-      '- متدعيش إنك عدلت أو راجعت أي نظام خارج الشات.'
+      '- متدعيش إنك عدلت أو راجعت أي نظام خارج الشات.',
+      (function () {
+        var others = allAgents().filter(function (x) { return x.a.id !== a.id; });
+        if (!others.length) return '';
+        return 'زمايلك في المكتب (تقدر تسأل أي واحد فيهم حتى لو في مشروع تاني):\n' +
+          others.map(function (x) {
+            return '- ' + x.a.name + ' (' + (x.a.specialism || x.a.role || 'وكيل') + ') — مشروع «' + x.p.name + '» — id: ' + x.a.id;
+          }).join('\n') +
+          '\nلو محتاج معلومة أو شغل من واحد منهم، اكتب في آخر ردك سطر واحد بالشكل ده بالظبط: [[ASK:id|سؤالك له]]' +
+          '\nالسطر ده مش بيوصل للمستخدم، والمستخدم هيشوف سؤالك وإجابته. استخدمه مرة واحدة بس، وبس لو فعلاً محتاج.' +
+          '\nمتعملش السطر ده لو تقدر ترد من اللي عندك.';
+      })()
     ].filter(Boolean).join('\n');
   }
 
   function chatMessages(p, a) {
-    var hist = chatOf(a).slice(-10).map(function (m) {
-      return { role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text };
-    });
+    var hist = chatOf(a).filter(function (m) { return m.role === 'assistant' || m.role === 'user'; })
+      .slice(-10).map(function (m) {
+        return { role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text };
+      });
     return [{ role: 'system', content: chatBrief(p, a) }].concat(hist);
   }
 
@@ -1210,7 +1274,8 @@
     if (!f) return;
     var a = f.a, ast = STATUS[a.status] || STATUS.active;
     $('#cdName').textContent = a.name;
-    $('#cdSub').textContent = f.p.name + ' · ' + (a.specialism || a.role || '');
+    var ask = (ui.asking && ui.asking[a.id]) || '';
+    $('#cdSub').textContent = f.p.name + ' · ' + (a.specialism || a.role || '') + (ask ? ' · بيسأل ' + ask : '');
     $('#cdDot').className = 'dot ' + ast.css;
   }
 
@@ -1220,6 +1285,18 @@
     var list = chatOf(f.a);
     var box = $('#cdMsgs');
     box.innerHTML = list.length ? list.map(function (m) {
+      if (m.role === 'xask' || m.role === 'xgot') {
+        var head = m.role === 'xask'
+          ? 'سألت «' + esc(m.tname) + '» · مشروع «' + esc(m.tproj) + '»'
+          : 'سؤال من «' + esc(m.fname) + '» · مشروع «' + esc(m.fproj) + '»';
+        return '<div class="xchg ' + (m.role === 'xask' ? 'is-ask' : 'is-got') + '">' +
+          '<div class="xwho">' + head + '</div>' +
+          '<div class="xq">' + esc(m.q) + '</div>' +
+          (m.answer ? '<div class="xa"><span class="xal">الرد:</span> ' + esc(m.answer) + '</div>'
+                    : (m.err ? '<div class="xa is-err">' + esc(m.err) + '</div>'
+                             : '<div class="xa is-wait">مستني الرد…</div>')) +
+          '<div class="mtime">' + esc(hhmm(m.at)) + '</div></div>';
+      }
       return '<div class="msg ' + (m.role === 'assistant' ? 'bot' : 'me') + '">' +
         '<div class="mtext">' + esc(m.text).replace(/\n/g, '<br>') + '</div>' +
         '<div class="mtime">' + esc(hhmm(m.at)) + '</div></div>';
@@ -1236,6 +1313,142 @@
     if (st) st.hidden = !chatUI.busy;
     var md = $('#cdModel');
     if (md) md.textContent = (window.Groq ? Groq.cfg().model : '');
+  }
+
+  /* ---------------- inter-agent requests (one hop, max 2 per turn) ---------------- */
+  var ASK_RE = /\[\[ASK:([^|\]]+)\|([^\]]*)\]\]/;
+  function allAgents() {
+    var out = [];
+    state.projects.forEach(function (p) {
+      agentsOf(p).forEach(function (a) { out.push({ p: p, a: a }); });
+    });
+    return out;
+  }
+  function setAsking(id, name) {
+    ui.asking = ui.asking || {};
+    if (name) ui.asking[id] = name; else delete ui.asking[id];
+    paintAsking();
+  }
+  function paintAsking() {
+    document.querySelectorAll('[data-agent]').forEach(function (el) {
+      var id = el.getAttribute('data-agent');
+      var f = findAgent(id);
+      if (!f) return;
+      var ask = (ui.asking && ui.asking[id]) || '';
+      var st = el.querySelector('.tn-st');
+      if (st) {
+        st.textContent = ask ? ('بيسأل ' + ask) : (STATUS[f.a.status] || STATUS.active).label;
+        st.style.color = ask ? '#f2b544' : (STATUS[f.a.status] || STATUS.active).hex;
+      }
+      var role = el.querySelector('.arow-role');
+      if (role) {
+        role.textContent = ask ? ('بيسأل ' + ask) : (f.a.specialism || f.a.role || '');
+        el.classList.toggle('is-asking', !!ask);
+      }
+    });
+    if (chatUI.agentId) renderChatHead();
+    if ($('#agAskLine')) {
+      var f2 = findAgent(ui.selectedAgent || '');
+      var ask2 = f2 && ui.asking && ui.asking[f2.a.id];
+      var line = $('#agAskLine');
+      if (f2 && ask2) { line.hidden = false; line.textContent = 'بيسأل «' + ask2 + '» دلوقتي — مستني الرد.'; }
+      else line.hidden = true;
+    }
+  }
+  function xchg(agentId, msg) {
+    var f = findAgent(agentId);
+    if (!f) return null;
+    var list = chatOf(f.a);
+    msg.at = Date.now();
+    list.push(msg);
+    if (list.length > 60) list.splice(0, list.length - 60);
+    save();
+    if (chatUI.agentId === agentId) renderChatMsgs();
+    return msg;
+  }
+  function finishAnswer(f, list, txt) {
+    setAsking(f.a.id, '');
+    list.push({ role: 'assistant', text: txt, at: Date.now() });
+    if (list.length > 60) list.splice(0, list.length - 60);
+    save();
+    if (chatUI.agentId === f.a.id) renderChatMsgs();
+  }
+
+  function runAsk(f, t, q, stream, mtext, box, list, retryMsg) {
+    var cfg = Groq.cfg();
+    var askMsg = xchg(f.a.id, { role: 'xask', tid: t.a.id, tname: t.a.name, tproj: t.p.name, q: q });
+    var gotMsg = xchg(t.a.id, { role: 'xgot', fid: f.a.id, fname: f.a.name, fproj: f.p.name, q: q });
+    setAsking(f.a.id, t.a.name);
+    if (window.OfficeScene && OfficeScene.handoff) OfficeScene.handoff(f.a.id, t.a.id, { wait: 7000 });
+    addEvent('«' + f.a.name + '» راح لـ«' + t.a.name + '» في مشروع «' + t.p.name + '» يسأله: ' + q);
+    var sys = chatBrief(t.p, t.a) + '\n' +
+      'ملاحظة: السؤال جاي من وكيل تاني في نفس المكتب («' + f.a.name + '» من مشروع «' + f.p.name + '»). ' +
+      'رد من بريفك ومعلوماتك بس، مختصر ومباشر، ومن غير أي سطر [[ASK]]. لو مش من اختصاصك قول كده.';
+    Groq.chat({
+      key: cfg.key, model: cfg.model, maxTokens: 500, signal: chatUI.abort ? chatUI.abort.signal : undefined,
+      messages: [{ role: 'system', content: sys }, { role: 'user', content: 'سؤال من ' + f.a.name + ': ' + q }]
+    }).then(function (res) {
+      var ans = ((res && res.text) || '').replace(ASK_RE, '').trim();
+      if (!ans) throw { code: 'empty', text: 'مردش بحاجة.' };
+      askMsg.answer = ans; gotMsg.answer = ans;
+      save();
+      if (chatUI.agentId === f.a.id || chatUI.agentId === t.a.id) renderChatMsgs();
+      addEvent('«' + t.a.name + '» رد على «' + f.a.name + '»: ' + ans.slice(0, 90));
+      if (window.OfficeScene && OfficeScene.hold) OfficeScene.hold(f.a.id, 2600);
+      finalReply(f, '[' + t.a.name + ' بعتلك الرد ده: ' + ans + ']\nرد على سؤالي الأصلي بالاعتماد على الرد ده، في سطرين بالكتير.',
+        stream, mtext, box, list, retryMsg);
+    }).catch(function (err) {
+      var why = (err && err.text) || 'مش قادر أكلمه دلوقتي.';
+      if (err && err.code === 'rate') why = 'الحد المجاني خلص مؤقتًا عند «' + t.a.name + '».';
+      askMsg.err = 'مقدرتش أوصل لـ«' + t.a.name + '»: ' + why;
+      gotMsg.err = 'السؤال وصل بس مقدرتش أرد: ' + why;
+      save();
+      if (chatUI.agentId === f.a.id || chatUI.agentId === t.a.id) renderChatMsgs();
+      addEvent('«' + f.a.name + '» مقدرش يوصل لـ«' + t.a.name + '»: ' + why);
+      if (window.OfficeScene && OfficeScene.hold) OfficeScene.hold(f.a.id, 1200);
+      finalReply(f, '[' + t.a.name + ' مردش عليك: ' + why + ']\nقول للمستخدم بصراحة إنك سألت ومردش، ورد باللي عندك.',
+        stream, mtext, box, list, retryMsg);
+    });
+  }
+
+  function finalReply(f, note, stream, mtext, box, list, retryMsg) {
+    var cfg = Groq.cfg();
+    var msgs = chatMessages(f.p, f.a);
+    msgs.push({ role: 'user', content: note });
+    var acc = '';
+    var el = stream;
+    if (!el || !el.parentNode) {
+      el = document.createElement('div');
+      el.className = 'msg bot';
+      el.innerHTML = '<div class="mtext"></div>';
+      if (box) { box.appendChild(el); }
+      mtext = el.querySelector('.mtext');
+    }
+    if (chatUI.agentId !== f.a.id) { el = null; mtext = null; box = null; }
+    Groq.chatStream({
+      key: cfg.key, model: cfg.model, messages: msgs, maxTokens: 700,
+      signal: chatUI.abort ? chatUI.abort.signal : undefined,
+      onDelta: function (d) {
+        acc += d;
+        if (mtext) { mtext.innerHTML = esc(acc).replace(/\n/g, '<br>'); if (box) box.scrollTop = box.scrollHeight; }
+      }
+    }).then(function (res) {
+      var txt = ((res && res.text) || acc).replace(ASK_RE, '').trim();
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+      if (!txt) txt = 'مقدرتش أكمّل الرد.';
+      finishAnswer(f, list, txt);
+      setAsking(f.a.id, '');
+      if (window.OfficeScene && OfficeScene.hold) OfficeScene.hold(f.a.id, 400);
+      addEvent('«' + f.a.name + '» خلّص الرد بعد ما سأل');
+      syncChatUi();
+      chatUI.busy = false; chatUI.abort = null;
+    }).catch(function (err) {
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+      setAsking(f.a.id, '');
+      chatUI.busy = false; chatUI.abort = null; syncChatUi();
+      if (acc) finishAnswer(f, list, acc.replace(ASK_RE, '').trim());
+      chatFail((err && err.text) || 'مش قادر أكمل الرد.', true);
+    });
   }
 
   function openChat(aid) {
@@ -1312,6 +1525,7 @@
     renderChatMsgs();
 
     var cfg = Groq.cfg();
+    chatUI.asks = 0;
     chatUI.busy = true; syncChatUi();
     var box = $('#cdMsgs');
     var stream = document.createElement('div');
@@ -1333,14 +1547,31 @@
         box.scrollTop = box.scrollHeight;
       }
     }).then(function (res) {
-      chatUI.busy = false; chatUI.abort = null; syncChatUi();
       var answer = (res && res.text) || full;
-      if (!answer) { if (stream.parentNode) stream.parentNode.removeChild(stream); chatFail('الوكيل مردش بحاجة. جرب تاني.', true); return; }
-      list.push({ role: 'assistant', text: answer, at: Date.now() });
-      if (list.length > 60) list.splice(0, list.length - 60);
-      save();
+      if (!answer) {
+        if (stream.parentNode) stream.parentNode.removeChild(stream);
+        chatUI.busy = false; chatUI.abort = null; syncChatUi();
+        chatFail('الوكيل مردش بحاجة. جرب تاني.', true); return;
+      }
+      var m = ASK_RE.exec(answer);
+      var target = m ? findAgent(String(m[1] || '').trim()) : null;
+      var q = m ? String(m[2] || '').trim() : '';
+      var clean = answer.replace(ASK_RE, '').replace(/\s+$/, '');
+      if (!target || !q || target.a.id === f.a.id || chatUI.asks >= 2) {
+        if (stream.parentNode) stream.parentNode.removeChild(stream);
+        chatUI.busy = false; chatUI.abort = null; syncChatUi();
+        finishAnswer(f, list, clean || answer);
+        addEvent('«' + f.a.name + '» رد في الشات');
+        return;
+      }
+      chatUI.asks++;
+      if (clean) { list.push({ role: 'assistant', text: clean, at: Date.now() }); save(); }
+      if (stream.parentNode) stream.parentNode.removeChild(stream);
       renderChatMsgs();
-      addEvent('«' + f.a.name + '» رد في الشات');
+      chatUI.abort = new AbortController();
+      syncChatUi();
+      var box2 = $('#cdMsgs');
+      runAsk(f, target, q, null, null, box2, list, text);
     }).catch(function (err) {
       chatUI.busy = false; chatUI.abort = null; syncChatUi();
       if (stream.parentNode) stream.parentNode.removeChild(stream);
