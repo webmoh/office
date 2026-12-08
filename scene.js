@@ -18,7 +18,7 @@
     yaw: 0, zoom: 1, cols: 2, rows: 2, W: 0, D: 0,
     target: new THREE.Vector3(0, 0.45, 0), goal: { x: 0, z: 0 }, zoomGoal: 1, hh: 0, hhGoal: 0, vShift: 0, vShiftGoal: 0,
     rect: { width: 1, height: 1 }, onPick: null, reduce: false, ready: false,
-    clock: 0, last: 0, isMobile: false, dirY: 1.34
+    clock: 0, last: 0, isMobile: false, dirY: 1.34, actors: {}, actorsLayer: null
   };
 
   /* ---------------- material / geometry helpers ---------------- */
@@ -28,6 +28,107 @@
     return new THREE.MeshStandardMaterial(o);
   }
   function box(w, h, d, m) { return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); }
+
+  /* ---------------- walking agents ---------------- */
+  function actorFor(id, unit, side, seed) {
+    return {
+      id: id, avatar: unit.avatar, body: unit.body, head: unit.head, arm: unit.arm,
+      deskX: unit.deskX, deskZ: unit.deskZ,
+      homeX: unit.homeX, homeZ: unit.homeZ,
+      x: unit.homeX, z: unit.homeZ,
+      side: side, scale: unit.scale || 1, roomId: unit.roomId || null,
+      queue: [], state: 'idle', timer: 0, speed: 1.55, walkPhase: seed * 1.3, activity: 'idle'
+    };
+  }
+
+  /* ---- walking: floor plan + A* so agents never cut through desks or walls ---- */
+  function obstacles() {
+    var obs = [], h = S / 2;
+    R.slots.forEach(function (s) {
+      obs.push({ x0: s.wx - h - 0.26, x1: s.wx - h + 0.14, z0: s.wz - h - 0.26, z1: s.wz + h + 0.26 });
+      obs.push({ x0: s.wx - h - 0.26, x1: s.wx + h + 0.26, z0: s.wz - h - 0.26, z1: s.wz - h + 0.14 });
+      (s.desks || []).forEach(function (d) {
+        obs.push({
+          x0: d.x - d.w / 2 - 0.20, x1: d.x + d.w / 2 + 0.20,
+          z0: d.z - d.d / 2 - 0.06, z1: d.z + d.d / 2 + 0.22
+        });
+      });
+    });
+    return obs;
+  }
+
+  function hit(x, z, obs) {
+    for (var i = 0; i < obs.length; i++) {
+      var o = obs[i];
+      if (x > o.x0 && x < o.x1 && z > o.z0 && z < o.z1) return true;
+    }
+    return false;
+  }
+
+  function findPath(sx, sz, gx, gz) {
+    var obs = obstacles();
+    var CS = 0.2, PAD = 1.9;
+    var minX = -R.W / 2 - PAD, minZ = -R.D / 2 - PAD;
+    var nx = Math.ceil((R.W + PAD * 2) / CS), nz = Math.ceil((R.D + PAD * 2) / CS);
+    function ci(x, lim) { return Math.max(0, Math.min(lim - 1, Math.round((x - (lim === nx ? minX : minZ)) / CS))); }
+    function ix(i) { return minX + i * CS; }
+    function iz(j) { return minZ + j * CS; }
+    var si = ci(sx, nx), sj = ci(sz, nz), gi = ci(gx, nx), gj = ci(gz, nz);
+    var key = function (i, j) { return i * 1000 + j; };
+    var start = key(si, sj), goal = key(gi, gj);
+    var gScore = {}, came = {}, openKeys = [start], inOpen = {}, closed = {};
+    gScore[start] = 0; inOpen[start] = true;
+    var guard = 0;
+    while (openKeys.length && guard++ < 9000) {
+      var bi = 0, bf = Infinity;
+      for (var k = 0; k < openKeys.length; k++) {
+        var kk = openKeys[k], i0 = Math.floor(kk / 1000), j0 = kk % 1000;
+        var f = gScore[kk] + Math.abs(i0 - gi) + Math.abs(j0 - gj);
+        if (f < bf) { bf = f; bi = k; }
+      }
+      var cur = openKeys.splice(bi, 1)[0];
+      inOpen[cur] = false; closed[cur] = true;
+      if (cur === goal) break;
+      var ci2 = Math.floor(cur / 1000), cj2 = cur % 1000;
+      for (var d = 0; d < 8; d++) {
+        var dx = [1, -1, 0, 0, 1, 1, -1, -1][d], dz = [0, 0, 1, -1, 1, -1, 1, -1][d];
+        var ni = ci2 + dx, nj = cj2 + dz;
+        if (ni < 0 || nj < 0 || ni >= nx || nj >= nz) continue;
+        var nk = key(ni, nj);
+        if (closed[nk]) continue;
+        if (hit(ix(ni), iz(nj), obs) && nk !== goal && nk !== start) continue;
+        if (dx && dz && (hit(ix(ni), iz(cj2), obs) || hit(ix(ci2), iz(nj), obs))) continue;
+        var cost = gScore[cur] + (dx && dz ? 1.42 : 1);
+        if (gScore[nk] === undefined || cost < gScore[nk]) {
+          gScore[nk] = cost; came[nk] = cur;
+          if (!inOpen[nk]) { openKeys.push(nk); inOpen[nk] = true; }
+        }
+      }
+    }
+    if (came[goal] === undefined && goal !== start) return null;
+    var path = [], cur2 = goal, safety = 0;
+    while (cur2 !== undefined && cur2 !== start && safety++ < 6000) {
+      path.push({ x: ix(Math.floor(cur2 / 1000)), z: iz(cur2 % 1000) });
+      cur2 = came[cur2];
+    }
+    path.reverse();
+    // smooth: keep only the points needed to stay clear of obstacles
+    var out = [], anchor = { x: sx, z: sz }, i2 = 0;
+    while (i2 < path.length) {
+      var far = i2;
+      for (var j2 = path.length - 1; j2 > i2; j2--) {
+        var clear = true;
+        var ddx = path[j2].x - anchor.x, ddz = path[j2].z - anchor.z;
+        var len = Math.sqrt(ddx * ddx + ddz * ddz), steps = Math.ceil(len / 0.14);
+        for (var t2 = 1; t2 <= steps; t2++) {
+          if (hit(anchor.x + ddx * t2 / steps, anchor.z + ddz * t2 / steps, obs)) { clear = false; break; }
+        }
+        if (clear) { far = j2; break; }
+      }
+      out.push(path[far]); anchor = path[far]; i2 = far + 1;
+    }
+    return out;
+  }
 
   /* ---------------- one desk (one agent) ---------------- */
   function deskUnit(parent, o) {
@@ -71,9 +172,10 @@
     grp.add(chair);
     var sc = o.manager ? 1.14 : 0.9;
     var agent = new THREE.Group();
-    agent.position.set(0, 0, cz + 0.05);
-    var body = new THREE.Mesh(new THREE.CapsuleGeometry(0.165 * sc, 0.3 * sc, 4, 12),
-      new THREE.MeshStandardMaterial({ color: o.accent || 0x38d6b6, roughness: 0.55, metalness: 0.1 }));
+    var wx = (o.ox || 0) + o.x, wz = (o.oz || 0) + o.z + cz + 0.05;
+    agent.position.set(wx, 0, wz);
+    var bodyMat = new THREE.MeshStandardMaterial({ color: o.accent || 0x38d6b6, roughness: 0.55, metalness: 0.1 });
+    var body = new THREE.Mesh(new THREE.CapsuleGeometry(0.165 * sc, 0.3 * sc, 4, 12), bodyMat);
     body.position.y = 0.78 * sc; body.castShadow = true; agent.add(body);
     var head = new THREE.Mesh(new THREE.SphereGeometry(0.185 * sc, 18, 14), mat(0xe8d6c0, { roughness: 0.75 }));
     head.position.y = 1.16 * sc; head.castShadow = true; agent.add(head);
@@ -82,9 +184,21 @@
     }));
     visor.position.set(0, 1.18 * sc, -0.16 * sc);
     agent.add(visor);
-    grp.add(agent);
+    // one arm, so idle / working / waiting poses read differently
+    var armPivot = new THREE.Group();
+    armPivot.position.set(0.2 * sc, 0.92 * sc, 0);
+    var armMesh = box(0.09 * sc, 0.26 * sc, 0.09 * sc, bodyMat);
+    armMesh.position.y = -0.12 * sc;
+    armMesh.castShadow = true;
+    armPivot.add(armMesh);
+    agent.add(armPivot);
+    R.actorsLayer.add(agent);
     parent.add(grp);
-    return { group: grp, screen: screen, avatar: agent, screenMat: screen.material, x: o.x, z: o.z };
+    return {
+      group: grp, screen: screen, avatar: agent, screenMat: screen.material, x: o.x, z: o.z,
+      deskX: wx, deskZ: (o.oz || 0) + o.z, homeX: wx, homeZ: wz,
+      body: body, head: head, arm: armPivot, scale: sc
+    };
   }
 
   function specSpots(n) {
@@ -154,7 +268,7 @@
     var slot = {
       id: room.id, empty: !!room.empty, col: col, row: row, group: g, ring: null, avatar: null,
       screen: null, lift: 0, phase: index * 0.9, anchor: new THREE.Vector3(x, CARD_Y, z),
-      avatars: [], screens: [], rings: [], desks: []
+      avatars: [], screens: [], rings: [], desks: [], actors: []
     };
 
     if (room.empty) {
@@ -205,9 +319,11 @@
       platEdge.position.set(0, 0.245, -0.09);
       g.add(platEdge);
 
-      var head = deskUnit(g, { x: 0, z: -0.92, w: 2.05, d: 0.95, manager: true, accent: accent, status: mgr.status });
+      var head = deskUnit(g, { x: 0, z: -0.92, w: 2.05, d: 0.95, manager: true, accent: accent, status: mgr.status, ox: x, oz: z });
+      head.roomId = room.id;
       slot.avatars.push(head.avatar); slot.screens.push(head.screenMat);
-      slot.desks.push({ x: head.x, z: head.z, manager: true });
+      slot.desks.push({ x: head.deskX, z: head.deskZ, w: 2.05, d: 0.95, manager: true });
+      slot.actors.push(actorFor(mgr.id, head, 1, index));
 
       // specialists around the head
       var spots = specSpots(specs.length);
@@ -216,9 +332,11 @@
       spots.forEach(function (sp, k) {
         var a = specs[k];
         if (!a) return;
-        var u = deskUnit(g, { x: sp.x, z: sp.z, w: sw, d: sd, manager: false, accent: accent, status: a.status });
+        var u = deskUnit(g, { x: sp.x, z: sp.z, w: sw, d: sd, manager: false, accent: accent, status: a.status, ox: x, oz: z });
+        u.roomId = room.id;
         slot.avatars.push(u.avatar); slot.screens.push(u.screenMat);
-        slot.desks.push({ x: u.x, z: u.z, manager: false });
+        slot.desks.push({ x: u.deskX, z: u.deskZ, w: sw, d: sd, manager: false });
+        slot.actors.push(actorFor(a.id, u, (sp.x <= 0 ? 1 : -1), index + k));
       });
 
       // plant in the corner
@@ -233,6 +351,7 @@
     }
 
     R.world.add(g);
+    slot.wx = x; slot.wz = z;
     R.slots.push(slot);
     return slot;
   }
@@ -257,11 +376,17 @@
     disposeWorld();
     R.world = new THREE.Group();
     R.scene.add(R.world);
+    R.actorsLayer = new THREE.Group();
+    R.world.add(R.actorsLayer);
     R.cols = rooms.length <= 2 ? 2 : (rooms.length <= 4 ? 2 : 3);
     R.rows = Math.max(1, Math.ceil(rooms.length / R.cols));
     R.W = R.cols * S + (R.cols - 1) * G;
     R.D = R.rows * S + (R.rows - 1) * G;
     rooms.forEach(function (r, i) { buildRoom(r, i); });
+    R.actors = {};
+    R.slots.forEach(function (s) {
+      (s.actors || []).forEach(function (a) { R.actors[a.id] = a; });
+    });
     frame(true);
     R.slots.forEach(function (s) {
       s.group.scale.set(0.001, 0.001, 0.001);
@@ -361,7 +486,9 @@
   function tick(now) {
     R.raf = requestAnimationFrame(tick);
     var t = now / 1000;
-    var dt = Math.min(0.05, t - (R.last || t));
+    var raw = t - (R.last || t);
+    var dt = Math.min(0.05, raw);
+    var adt = Math.min(0.16, raw) * (R.speedMul || 1);
     R.last = t;
 
     // target + zoom easing
@@ -387,14 +514,53 @@
         s.group.scale.set(e, e, e);
       }
       s.group.position.y += (s.lift - s.group.position.y) * 0.16;
-      if (s.avatars && s.avatars.length && !R.reduce) {
-        for (var av = 0; av < s.avatars.length; av++) {
-          s.avatars[av].position.y = Math.sin(t * 1.5 + s.phase + av * 0.8) * 0.022;
-        }
+      if (s.avatars && s.avatars.length) {
+        var vis = s.spawn > 0.4;
+        for (var av = 0; av < s.avatars.length; av++) s.avatars[av].visible = vis;
       }
       if (s.rings && s.rings.length && !R.reduce) {
         var kk = 0.34 + Math.sin(t * 1.8 + s.phase) * 0.13;
         for (var rg = 0; rg < s.rings.length; rg++) s.rings[rg].material.opacity = kk;
+      }
+      for (var ac = 0; ac < (s.actors ? s.actors.length : 0); ac++) {
+        var A = s.actors[ac];
+        if (A.state === 'pause') {
+          A.timer -= dt;
+          if (A.timer <= 0) A.state = 'walk';
+        } else if (A.state !== 'idle') {
+          var wp = A.queue[0];
+          if (!wp) {
+            A.state = 'idle'; A.x = A.homeX; A.z = A.homeZ;
+            A.avatar.position.set(A.x, 0, A.z); A.avatar.rotation.y = 0;
+          } else if (wp.pause != null) {
+            A.queue.shift(); A.state = 'pause'; A.timer = wp.pause / 1000;
+          } else {
+            var ddx = wp.x - A.x, ddz = wp.z - A.z;
+            var dist = Math.sqrt(ddx * ddx + ddz * ddz), step = A.speed * adt;
+            if (dist <= step || dist < 0.0001) { A.x = wp.x; A.z = wp.z; A.queue.shift(); }
+            else { A.x += ddx / dist * step; A.z += ddz / dist * step; }
+            A.walkPhase += adt * 10;
+            A.avatar.position.x = A.x; A.avatar.position.z = A.z;
+            if (!R.reduce) A.avatar.position.y = Math.abs(Math.sin(A.walkPhase)) * 0.05;
+            if (dist > 0.02) A.avatar.rotation.y = Math.atan2(-ddx, -ddz);
+          }
+        }
+        if (!R.reduce) {
+          if (A.state === 'pause') {
+            A.arm.rotation.z = 0.95; A.body.rotation.x = -0.04; A.arm.rotation.x = 0;
+            A.head.rotation.y = Math.sin(t * 1.1 + A.walkPhase) * 0.18;
+          } else if (A.state !== 'idle') {
+            A.arm.rotation.z = Math.sin(A.walkPhase) * 0.5; A.body.rotation.x = 0.06;
+            A.arm.rotation.x = 0; A.head.rotation.y = 0;
+          } else if (A.activity === 'working') {
+            A.body.rotation.x = 0.13; A.arm.rotation.z = 0;
+            A.arm.rotation.x = Math.sin(t * 7 + A.walkPhase) * 0.22;
+            A.head.rotation.y = Math.sin(t * 0.7 + A.walkPhase) * 0.05;
+          } else {
+            A.body.rotation.x = 0; A.arm.rotation.x = 0; A.arm.rotation.z = 0;
+            A.head.rotation.y = Math.sin(t * 0.8 + A.walkPhase) * 0.16;
+          }
+        }
       }
       if (s.screens && s.screens.length && !R.reduce) {
         for (var sm = 0; sm < s.screens.length; sm++) {
@@ -588,6 +754,60 @@
       var rect = R.canvas.getBoundingClientRect();
       var v = new THREE.Vector3(s.group.position.x, 0.4, s.group.position.z).project(R.camera);
       return { x: rect.left + (v.x * 0.5 + 0.5) * R.rect.width, y: rect.top + (-v.y * 0.5 + 0.5) * R.rect.height };
+    },
+    handoff: function (fromId, toId, opts) {
+      opts = opts || {};
+      var A = R.actors[fromId], B = R.actors[toId];
+      if (!A || !B || fromId === toId) return false;
+      var gx = B.homeX + 0.30 * (B.side || 1), gz = B.homeZ + 0.22;
+      var pts = findPath(A.x, A.z, gx, gz) || [{ x: gx, z: gz }];
+      var back = findPath(gx, gz, A.homeX, A.homeZ) || [];
+      var stops = pts.map(function (p) { return { x: p.x, z: p.z }; });
+      var home = back.map(function (p) { return { x: p.x, z: p.z }; });
+      A.queue = stops.concat([{ pause: opts.wait || 1500 }], home, [{ x: A.homeX, z: A.homeZ }]);
+      A.state = 'walk';
+      A.away = true;
+      return true;
+    },
+    hold: function (id, ms) {
+      var A = R.actors[id];
+      if (!A) return false;
+      if (A.state === 'pause') A.timer = Math.max(A.timer, ms / 1000);
+      else if (A.state === 'walk' && A.queue[0] && A.queue[0].pause != null) A.queue[0].pause = Math.max(A.queue[0].pause, ms);
+      return true;
+    },
+    setActivity: function (id, act) {
+      var a = R.actors[id];
+      if (!a) return false;
+      a.activity = act === 'working' ? 'working' : 'idle';
+      return true;
+    },
+    walk: function (fromId, toId, opts) { return this.handoff(fromId, toId, opts); },
+    setSpeed: function (mult) { R.speedMul = mult || 1; return R.speedMul; },
+    debugPath: function (fromId, toId) {
+      var A = R.actors[fromId], B = R.actors[toId];
+      if (!A || !B) return null;
+      var gx = B.homeX + 0.30 * (B.side || 1), gz = B.homeZ + 0.22;
+      return {
+        from: { x: A.x, z: A.z, home: [A.homeX, A.homeZ] },
+        to: { home: [B.homeX, B.homeZ], goal: [gx, gz] },
+        rooms: R.slots.map(function (s) { return { id: s.id, wx: s.wx, wz: s.wz, desks: s.desks }; }),
+        path: findPath(A.x, A.z, gx, gz)
+      };
+    },
+    actors: function (id) {
+      var out = [];
+      R.slots.forEach(function (s) {
+        (s.actors || []).forEach(function (a) {
+          if (id && a.id !== id) return;
+          out.push({
+            id: a.id, room: s.id, state: a.state, activity: a.activity,
+            x: +a.x.toFixed(2), z: +a.z.toFixed(2),
+            away: (Math.abs(a.x - a.homeX) + Math.abs(a.z - a.homeZ)) > 0.3
+          });
+        });
+      });
+      return out;
     },
     deskCount: function (id) {
       var s = R.slots.filter(function (x) { return x.id === id; })[0];
