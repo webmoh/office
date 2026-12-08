@@ -111,6 +111,7 @@
   });
 
   api.hasSecret = function () { return !!readSecret(); };
+  api.getSecret = function () { return readSecret(); };
   api.setSecret = function (s) {
     writeSecret(s);
     if (s) setStatus('stale'); else setStatus('off');
