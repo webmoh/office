@@ -18,7 +18,9 @@
     paused: { label: 'متوقف', hex: '#8a97ae', css: 'paused' }
   };
   var ACCENTS = ['#38d6b6', '#8f7df8', '#f2b544', '#59a8f5', '#ef8fb4', '#43d97f'];
+  var BUILD = 'v5 · 2026-12-08';
   var memOnly = false;
+  var sceneMounted = false;
   function isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
 
   /* ---------------- seed ---------------- */
@@ -362,6 +364,7 @@
           '<div class="arow' + (ui.selectedAgent === a.id ? ' is-sel' : '') + (askName ? ' is-asking' : '') + '" data-agent="' + esc(a.id) + '" role="button" tabindex="0">' +
             '<span class="dot ' + ast.css + '"></span>' +
             '<span class="arow-name">' + esc(a.name) + '</span>' +
+            (!a.parentId ? '<span class="arow-mgr" title="مدير المشروع">مدير</span>' : '') +
             '<span class="arow-role">' + esc(askName ? ('بيسأل ' + askName) : (a.specialism || a.role || '')) + '</span>' +
             (run ? '<span class="arow-run" title="فيه نتيجة محفوظة">✓</span>' : '') +
             '<button class="arow-chat" data-chat="' + esc(a.id) + '" title="شات الوكيل" aria-label="شات ' + esc(a.name) + '">' + CHAT_ICON + '</button>' +
@@ -436,6 +439,7 @@
         '</div>' +
         '<div class="card-meta"><span class="card-agent">' +
           esc(mgr ? (n > 1 ? mgr.name + ' +' + (n - 1) : mgr.name) : 'بدون وكيل') + '</span>' +
+        (mgr ? '<span class="card-mgr" title="مدير المشروع">مدير</span>' : '') +
         '<span class="card-st" style="color:' + st.hex + '">' + st.label + '</span></div>';
       el.addEventListener('click', function (ev) {
         var c = ev.target.closest('[data-chat]');
@@ -466,7 +470,7 @@
   }
 
   function syncScene() {
-    if (!window.OfficeScene) return;
+    if (!window.OfficeScene || !sceneMounted) return;
     var rooms = state.projects.map(function (p, i) {
       var mgr = managerOf(p);
       return {
@@ -938,6 +942,70 @@
     }).join('');
   }
 
+  function showSceneFallback(reason) {
+    var box = $('#glFallback');
+    if (!box) return;
+    var r = $('#glfReason');
+    if (r) r.textContent = 'السبب: ' + (reason || 'مش معروف');
+    box.hidden = false;
+  }
+
+  function checkScene() {
+    if (!window.OfficeScene || !OfficeScene.diagnostics) return;
+    var d = OfficeScene.diagnostics();
+    if (!d || !d.mounted) { showSceneFallback(d && d.mountError ? d.mountError : 'المشهد ما اتبناش'); return; }
+    var w = d.canvasCss ? d.canvasCss[0] : 0, h = d.canvasCss ? d.canvasCss[1] : 0;
+    var why = '';
+    if (d.contextLost) why = 'الـ WebGL context اتفصل من المتصفح';
+    else if (d.frames < 2) why = 'حلقة الرسم مش شغالة';
+    else if (w < 40 || h < 40) why = 'مساحة الرسم صغيرة أوي (' + w + '×' + h + ')';
+    else if (d.drawCalls === 0) why = 'الرسم شغال بس مفيش حاجة بتترسم';
+    if (why) showSceneFallback(why);
+  }
+
+  function openDiag() {
+    var d = (window.OfficeScene && OfficeScene.diagnostics) ? OfficeScene.diagnostics() : null;
+    var rows = [];
+    function row(k, v) { rows.push('<div class="sh-row"><span class="sh-label">' + esc(k) + '</span><span class="sh-val">' + esc(String(v)) + '</span></div>'); }
+    if (!d) {
+      rows.push('<div class="sh-row"><span class="sh-label">نسخة التطبيق</span><span class="sh-val">' + esc(BUILD) + '</span></div>');
+      rows.push('<p class="hintline">مكتبة المشهد مش محمّلة خالص (OfficeScene = null) — يعني ملف scene.js أو three.js مش وصل للمتصفح.</p>');
+    } else {
+      row('نسخة التطبيق', BUILD);
+      row('المشهد اتبني', d.mounted ? 'أيوه' : 'لأ — ' + (d.mountError || '—'));
+      row('WebGL 2', d.probe.webgl2 ? 'متاح' : 'مش متاح');
+      row('WebGL 1', d.probe.webgl1 ? 'متاح' : 'مش متاح');
+      row('نسخة WebGL', d.probe.version || '—');
+      row('كارت الرسم', d.probe.renderer || '—');
+      row('المُصنّع', d.probe.vendor || '—');
+      row('أقصى حجم texture', d.probe.maxTex || '—');
+      row('غلط WebGL', d.probe.error === '' ? 'مفيش' : String(d.probe.error));
+      row('devicePixelRatio', d.dpr);
+      row('حجم الكانفس (CSS)', d.canvasCss ? d.canvasCss.join(' × ') : '—');
+      row('حجم الكانفس (buffer)', d.canvasBuf ? d.canvasBuf.join(' × ') : '—');
+      row('حجم الـ viewport', d.viewport ? d.viewport.join(' × ') : '—');
+      row('عدد الفريمات', d.frames + (d.msSinceFrame != null ? ' · آخر فريم قبل ' + d.msSinceFrame + 'ms' : ''));
+      row('حلقة الرسم', d.raf ? 'شغالة' : 'واقفة');
+      row('draw calls', d.drawCalls == null ? '—' : d.drawCalls);
+      row('مثلثات', d.triangles == null ? '—' : d.triangles);
+      row('context lost', d.contextLost ? 'أيوه' : 'لأ');
+      row('ظلال', d.shadows ? 'شغالة' : 'مقفولة');
+      row('غرف مرسومة', d.rooms);
+      row('zoom الكاميرا', d.cameraZoom);
+      row('reduce motion', d.reduceMotion ? 'أيوه' : 'لأ');
+    }
+    openModal('<div class="modal-head"><h2>تشخيص المشهد</h2><p>أرقام حقيقية من المتصفح ده دلوقتي</p></div>' +
+      '<div class="modal-body">' + rows.join('') +
+        '<span class="hintline">لو «كارت الرسم» مكتوب فيه SwiftShader أو Software يبقى مفيش تسريع رسومات (hardware acceleration) شغال في المتصفح — ده أشهر سبب لمشهد فاضي.</span>' +
+      '</div>' +
+      '<div class="modal-foot"><button class="btn btn-primary" id="diagClose">تمام</button>' +
+        '<button class="btn" id="diagRetry">حمّل المشهد تاني</button></div>',
+      function (root) {
+        $('#diagClose', root).addEventListener('click', closeModal);
+        $('#diagRetry', root).addEventListener('click', function () { location.reload(); });
+      });
+  }
+
   function openSettings() {
     var cfg = Groq.cfg();
     var html =
@@ -970,6 +1038,10 @@
         '<div class="cost-line"><span aria-hidden="true">●</span><span>حالة المزامنة: <strong id="stSyncState">' + esc(syncLabel()) + '</strong></span>' +
           '<button class="btn btn-mini" id="stSyncNow" type="button" style="margin-inline-start:auto">زامن دلوقتي</button></div>' +
         '<div class="field"><label>نسخة احتياطية</label><div class="chips"><button class="btn" id="stExport" type="button">تنزيل نسخة JSON (من غير المفتاح)</button></div></div>' +
+        '<div class="field"><label>نسخة التطبيق</label><div class="sh-row"><span class="sh-label">مبنية بتاريخ</span><span class="sh-val" id="stBuild">' + esc(BUILD) + '</span></div>' +
+          '<span class="hintline">لو النسخة دي مش اللي متوقعها، اعمل تحديث قوي للصفحة (Ctrl+Shift+R) — المتصفح ساعات بيفضل شايل نسخة قديمة.</span></div>' +
+        '<div class="field"><label>المشهد ثلاثي الأبعاد</label><div class="chips"><button class="btn" id="stDiag" type="button">تشخيص المشهد</button></div>' +
+          '<span class="hintline">لو الغرف مش ظاهرة، اضغط هنا: بيوريك WebGL والكانفس والفريمات وأي غلط من المتصفح.</span></div>' +
       '</div>' +
       '<div class="modal-foot">' +
         '<button class="btn btn-primary" id="stSave">حفظ</button>' +
@@ -979,6 +1051,8 @@
       '</div>';
     openModal(html, function (root) {
       var out = $('#stTestOut', root);
+      var sdiag = $('#stDiag', root);
+      if (sdiag) sdiag.addEventListener('click', openDiag);
       $('#stCancel', root).addEventListener('click', closeModal);
       $('#stKeyShow', root).addEventListener('click', function () {
         var f = $('#stKey', root);
@@ -1608,6 +1682,8 @@
   }
 
   function wire() {
+    var glr = $('#glfRetry');
+    if (glr) glr.addEventListener('click', function () { location.reload(); });
     $('#btnAddAgent').addEventListener('click', function () { openApproval(null); });
     $('#btnSettings').addEventListener('click', openSettings);
 
@@ -1696,9 +1772,12 @@
 
   /* ---------------- boot ---------------- */
   function boot() {
+    try { if (window.console) console.info('office build ' + BUILD); } catch (e) {}
     wire();
+    var sceneOk = false;
     if (window.OfficeScene) {
-      OfficeScene.mount($('#scene'), $('#viewport'), {
+      try {
+        sceneOk = OfficeScene.mount($('#scene'), $('#viewport'), {
         onPick: function (hit) {
           if (!hit) { ui.selected = null; renderSidebar(); renderCards(); OfficeScene.setSelected(null); return; }
           if (hit.empty) { openApproval(null); return; }
@@ -1710,9 +1789,20 @@
           }
           select(hit.id);
         }
-      });
+        });
+      } catch (e) {
+        sceneOk = false;
+        if (window.console) console.warn('scene mount failed', e);
+      }
+      if (OfficeScene.onContextLost) {
+        OfficeScene.onContextLost(function () { showSceneFallback('الـ WebGL context اتفصل من المتصفح'); });
+      }
+    }
+    sceneMounted = !!sceneOk;
+    if (!window.OfficeScene || !sceneOk) {
+      showSceneFallback(window.OfficeScene ? 'المتصفح رفض يفتح WebGL للكانفس' : 'سكربت المشهد مش محمّل');
     } else {
-      $('#glFallback').hidden = false;
+      setTimeout(checkScene, 2300);
     }
     var chip = $('#syncChip');
     if (chip) chip.addEventListener('click', openSettings);
@@ -1750,7 +1840,7 @@
       }
     }
     renderAll();
-    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload };
+    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload, sceneFallback: showSceneFallback, checkScene: checkScene };
     window.__office.state = state;
     setInterval(function () { renderEvents(); }, 60000);
   }
