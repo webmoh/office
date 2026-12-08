@@ -18,7 +18,7 @@
     paused: { label: 'متوقف', hex: '#8a97ae', css: 'paused' }
   };
   var ACCENTS = ['#38d6b6', '#8f7df8', '#f2b544', '#59a8f5', '#ef8fb4', '#43d97f'];
-  var BUILD = 'v7 · 2026-12-08';
+  var BUILD = 'v0.1.0 · 2026-12-08';
   var memOnly = false;
   var sceneMounted = false;
   function isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
