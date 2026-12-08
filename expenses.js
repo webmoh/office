@@ -222,18 +222,18 @@
     var duplicates = Object.keys(dupes).filter(function (k) { return dupes[k].length > 1; })
       .map(function (k) {
         var g = dupes[k];
-        return { date: g[0].date, amount: r2(g[0].amount), vendor: g[0].vendor || '', rows: g.map(function (x) { return x.n; }).slice(0, 6), times: g.length };
+        return { date: g[0].date, amount: r2(g[0].amount), rows: g.map(function (x) { return x.n; }).slice(0, 6), times: g.length };
       })
       .sort(function (a, b) { return b.amount * b.times - a.amount * a.times; }).slice(0, 10);
 
     var outliers = rows.filter(function (r) { return r.amount > hiCut && r.amount > 0; })
       .sort(function (a, b) { return b.amount - a.amount; }).slice(0, 10)
       .map(function (r) {
-        return { row: r.n, date: r.date, amount: r2(r.amount), category: r.category || 'غير مصنّف', vendor: r.vendor || '', timesMedian: med ? r2(r.amount / med) : null };
+        return { row: r.n, date: r.date, amount: r2(r.amount), category: r.category || 'غير مصنّف', timesMedian: med ? r2(r.amount / med) : null };
       });
 
     var largest = rows.slice().sort(function (a, b) { return b.amount - a.amount; }).slice(0, 8)
-      .map(function (r) { return { row: r.n, date: r.date, amount: r2(r.amount), category: r.category || 'غير مصنّف', vendor: r.vendor || '' }; });
+      .map(function (r) { return { row: r.n, date: r.date, amount: r2(r.amount), category: r.category || 'غير مصنّف' }; });
 
     var dates = rows.map(function (r) { return r.date; }).filter(Boolean).sort();
     var currencies = {};
@@ -242,7 +242,7 @@
 
     var extract = {
       file: {
-        name: fileMeta.name, rows_in_file: fileMeta.rowsInFile, rows_used: rows.length,
+        rows_in_file: fileMeta.rowsInFile, rows_used: rows.length,
         rows_skipped: parsed.skipped, currency: cur,
         from: dates[0] || null, to: dates[dates.length - 1] || null
       },
@@ -308,7 +308,8 @@
       '1) استخدم الأرقام اللي في الملخص بس. ممنوع تحسب نسب أو إجماليات أو فروق جديدة.',
       '2) أي رقم تكتبه لازم يكون موجود في الملخص زي ما هو. حط الأرقام اللي استخدمتها في "numbers".',
       '3) لو حاجة ناقصة أو مش واضحة، قول إنها محتاجة تأكيد. متخترعش سبب أو مورد.',
-      '4) الرد JSON صحيح بس، من غير أي كلام بره الـJSON.'
+      '4) الملخص مفيهوش أسماء ملفات ولا أسماء موردين ولا أي نص حر — لو محتاج اسم، قول إنه مش متاح.',
+      '5) الرد JSON صحيح بس، من غير أي كلام بره الـJSON.'
     ].join('\n');
 
     var schema = {
