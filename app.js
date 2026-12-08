@@ -300,7 +300,16 @@
     var src = OfficeScene.portraitDataURL(k, accent || 0x38d6b6);
     return src ? '<img class="look-thumb" alt="" src="' + src + '"/>' : '';
   }
-  function avatarMode() { return !!(window.OfficeScene && OfficeScene.figureMode && OfficeScene.figureMode() === 'avatar'); }
+  function avatarMode() { return !!(window.OfficeScene && window.OfficeScene.figureMode && window.OfficeScene.figureMode() === 'avatar'); }
+  /* look picker: one dropdown with the same thumbnail next to it */
+  function lookSelect(sel, accent, selId) {
+    var k = LOOK_KEYS.indexOf(sel) !== -1 ? sel : 'man';
+    return '<div class="look-row">' +
+      '<span class="look-prev" id="' + selId + 'Prev">' + lookThumb(k, accent) + '</span>' +
+      '<select id="' + selId + '" aria-label="الشكل">' + LOOK_KEYS.map(function (x) {
+        return '<option value="' + x + '"' + (x === k ? ' selected' : '') + '>' + LOOK_LABEL[x] + '</option>';
+      }).join('') + '</select></div>';
+  }
   function roomNo(i) { return 'غرفة ' + (i + 1); }
   function byId(id) {
     for (var i = 0; i < state.projects.length; i++) if (state.projects[i].id === id) return state.projects[i];
@@ -716,9 +725,10 @@
           '<div class="field"><label for="apSpec">التخصص</label>' +
             '<input id="apSpec" type="text" value="' + esc(pf.specialism || '') + '" placeholder="تسوية المدفوعات"/></div>' +
         '</div>' +
-        '<div class="field"><label for="apRole">الدور في المشروع</label>' +
+        '<div class="field"><label>الدور في المشروع</label>' +
           '<input id="apRole" type="text" value="' + esc(pf.role || '') + '" placeholder="مدير المشروع أو متخصص"/>' +
         '</div>' +
+        '<div class="field"><label>الشكل</label>' + lookSelect(pf.look || 'man', accentFor(0), 'apLook') + '</div>' +
         '<div class="field"><label for="apKind">نوع الوكيل</label>' +
           '<select id="apKind">' + kindOptions(pf.kind) + '</select>' +
           '<span class="hintline" id="apKindHint">' + esc(KINDS[pf.kind && KINDS[pf.kind] ? pf.kind : 'view'].hint) + '</span></div>' +
@@ -761,6 +771,11 @@
       if (kindBox && kindHint) kindBox.addEventListener('change', function () {
         var k = KINDS[kindBox.value] ? kindBox.value : 'view';
         kindHint.textContent = KINDS[k].hint;
+      });
+      var apLook = $('#apLook', root), apLookPrev = $('#apLookPrev', root);
+      if (apLook && apLookPrev) apLook.addEventListener('change', function () {
+        var cur2 = currentProject();
+        apLookPrev.innerHTML = lookThumb(LOOK_KEYS.indexOf(apLook.value) !== -1 ? apLook.value : 'man', projAccent(cur2, cur2 ? indexOfId(cur2.id) : 0));
       });
       if (parentSel) parentSel.addEventListener('change', refresh);
       ['#apAgent', '#apSpec', '#apTracks'].forEach(function (q) {
@@ -821,6 +836,8 @@
     var tracks = $('#apTracks', root).value.trim();
     var kindSel = $('#apKind', root) ? $('#apKind', root).value : 'view';
     var kind = KINDS[kindSel] ? kindSel : 'view';
+    var lookPick = $('#apLook', root) ? $('#apLook', root).value : 'man';
+    if (LOOK_KEYS.indexOf(lookPick) === -1) lookPick = 'man';
     var parentId = $('#apParent', root) && $('#apParent', root).value ? $('#apParent', root).value : null;
 
     if (!target) { toast('اعمل غرفة الأول من «+ مشروع جديد»'); return; }
@@ -831,7 +848,7 @@
       id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
       name: agentName, role: role || 'متخصص',
       specialism: spec || role || 'وكيل',
-      tracks: tracks || '—', touch: touch, kind: kind,
+      tracks: tracks || '—', touch: touch, kind: kind, look: lookPick,
       status: 'active', parentId: parentId, tasks: [], results: []
     };
 
@@ -967,13 +984,7 @@
         (kids.length ? '<div class="sh-row"><span class="sh-label">تحته</span><span class="sh-val">' + esc(kids.map(function (k) { return k.name; }).join('، ')) + '</span></div>' : '') +
         '<div class="sh-row"><span class="sh-label">الحالة</span>' +
           '<select class="status-select st-' + ast.css + '" id="agStatus">' + opts + '</select></div>' +
-        '<div class="field"><label>الشكل</label>' +
-          '<div class="chips look-chips" id="agLook">' +
-            LOOK_KEYS.map(function (k) {
-              return '<button class="btn btn-mini look-chip' + (lookOf(a) === k ? ' is-on' : '') + '" type="button" data-look="' + k + '">' +
-                lookThumb(k, projAccent(p, indexOfId(p.id))) + '<span>' + LOOK_LABEL[k] + '</span></button>';
-            }).join('') +
-          '</div></div>' +
+        '<div class="field"><label>الشكل</label>' + lookSelect(lookOf(a), projAccent(p, indexOfId(p.id)), 'agLook') + '</div>' +
         '<div class="field"><label>الوصلات المسموح له بيها</label>' +
           (function () {
             var ls = links();
@@ -1030,15 +1041,13 @@
         addEvent('حالة «' + a.name + '» بقت: ' + STATUS[v].label);
         save(); renderAll(); closeModal(); toast('تم تحديث الحالة');
       });
-      var lookWrap = $('#agLook', root);
-      if (lookWrap) lookWrap.addEventListener('click', function (ev) {
-        var b = ev.target.closest ? ev.target.closest('[data-look]') : null;
-        if (!b) return;
-        var k = b.getAttribute('data-look');
-        if (LOOK_KEYS.indexOf(k) === -1) return;
+      var lookSel = $('#agLook', root);
+      if (lookSel) lookSel.addEventListener('change', function () {
+        var k = LOOK_KEYS.indexOf(lookSel.value) !== -1 ? lookSel.value : 'man';
         a.look = k;
         save();
-        Array.prototype.forEach.call(lookWrap.querySelectorAll('[data-look]'), function (x) { x.classList.toggle('is-on', x === b); });
+        var prev = $('#agLookPrev', root);
+        if (prev) prev.innerHTML = lookThumb(k, projAccent(p, indexOfId(p.id)));
         renderSidebar(); syncScene();
         toast('شكل «' + a.name + '» بقى: ' + LOOK_LABEL[k]);
       });
