@@ -22,7 +22,7 @@
   var LOOK_LABEL = { man: 'راجل', young: 'شاب', woman: 'سيدة', youngWoman: 'شابة' };
   var AGENT_COLORS = [0x4ad6c0, 0x5aa9ff, 0xf2b544, 0xd97cf0, 0x8ce08a, 0xff9a6b, 0x9fb0c9];
   var AGENT_HEX = ['#4ad6c0', '#5aa9ff', '#f2b544', '#d97cf0', '#8ce08a', '#ff9a6b', '#c9d4e4'];
-  var BUILD = 'v0.2.3 · 2026-12-08';
+  var BUILD = 'v0.2.4 · 2026-12-08';
   var memOnly = false, rtTimer = null;
   var linkDraft = [];
   var sceneMounted = false;
@@ -612,12 +612,20 @@
 
   function openApproval(prefill) {
     var pf = prefill || {};
+    var hasProjects = state.projects.length > 0;
+    var selId = '';
+    if (pf.projectName) {
+      var m0 = state.projects.filter(function (p) { return p.name === pf.projectName; })[0];
+      if (m0) selId = m0.id;
+    }
+    if (!selId && ui.selected && byId(ui.selected)) selId = ui.selected;
+    if (!selId && hasProjects) selId = state.projects[0].id;
+    var matched = selId ? byId(selId) : null;
+    var missingName = (pf.projectName && !state.projects.some(function (p) { return p.name === pf.projectName; })) ? pf.projectName : '';
     var options = state.projects.map(function (p, i) {
-      return '<option value="' + esc(p.id) + '"' + (p.name === pf.projectName ? ' selected' : '') + '>' +
+      return '<option value="' + esc(p.id) + '"' + (p.id === selId ? ' selected' : '') + '>' +
         roomNo(i) + ' — ' + esc(p.name) + ' (' + agentsOf(p).length + ' وكيل)</option>';
     }).join('');
-    var matched = state.projects.filter(function (p) { return p.name === pf.projectName; })[0] || null;
-    var isNew = !matched;
 
     var html =
       '<div class="modal-head">' +
@@ -625,14 +633,13 @@
         '<p>مفيش أي وكيل أو ربط بيتعمل قبل موافقتك.</p>' +
       '</div>' +
       '<div class="modal-body">' +
-        '<div class="field">' +
-          '<label for="apProject">المشروع</label>' +
-          '<select id="apProject"><option value="__new"' + (isNew ? ' selected' : '') + '>+ مشروع جديد (غرفة فاضية)</option>' + options + '</select>' +
-        '</div>' +
-        '<div class="field" id="apNewNameWrap">' +
-          '<label for="apNewName">اسم المشروع الجديد</label>' +
-          '<input id="apNewName" type="text" value="' + esc(isNew ? (pf.projectName || '') : '') + '" placeholder="مثال: مصاريف الفندق"/>' +
-        '</div>' +
+        (hasProjects
+          ? '<div class="field">' +
+              '<label for="apProject">المشروع</label>' +
+              '<select id="apProject">' + options + '</select>' +
+              '<span class="hintline">الوكيل بيتضاف جوه غرفة موجودة. عايز غرفة جديدة؟ اعملها من «+ مشروع جديد» في الشريط.</span></div>'
+          : '<div class="callout"><span class="co-icon" aria-hidden="true">!</span><span>مفيش غرف لسه. اعمل غرفة الأول من «+ مشروع جديد» في الشريط الجانبي، وبعدها ضيف الوكلاء من جواها.</span></div>') +
+        (missingName ? '<p class="hintline">«' + esc(missingName) + '» مش موجود — اعمله من «+ مشروع جديد» الأول.</p>' : '') +
         '<div class="field" id="apParentWrap">' +
           '<label for="apParent">مكانه في الشجرة</label>' +
           '<select id="apParent">' + parentOptions(matched, pf.parentId || '') + '</select>' +
@@ -668,32 +675,28 @@
 
     openModal(html, function (root) {
       var sel = $('#apProject', root);
-      var wrap = $('#apNewNameWrap', root);
       var pWrap = $('#apParentWrap', root);
       var parentSel = $('#apParent', root);
       var summary = $('#apSummary', root);
 
-      function currentProject() { return sel.value === '__new' ? null : byId(sel.value); }
+      function currentProject() { return sel ? byId(sel.value) : null; }
       function refresh() {
-        var isNewProj = sel.value === '__new';
-        wrap.style.display = isNewProj ? '' : 'none';
-        pWrap.style.display = isNewProj ? 'none' : '';
         var cur = currentProject();
-        parentSel.innerHTML = parentOptions(cur, parentSel.value);
+        if (pWrap) pWrap.style.display = cur ? '' : 'none';
+        if (parentSel) parentSel.innerHTML = parentOptions(cur, parentSel.value);
         var name = $('#apAgent', root).value.trim() || 'الوكيل الجديد';
         var spec = $('#apSpec', root).value.trim();
         var tracks = $('#apTracks', root).value.trim() || 'لسه مش محدد';
-        var parId = isNewProj ? '' : parentSel.value;
+        var parId = parentSel ? parentSel.value : '';
         var par = parId && cur ? agentById(cur, parId) : null;
-        var where = isNewProj ? 'وكيل متخصص تحت مدير مشروع بيتعمل تلقائي' : (par ? 'تحت «' + par.name + '»' : 'تحت مدير المشروع');
+        var where = !cur ? 'لسه محتاج غرفة' : (par ? 'تحت «' + par.name + '»' : 'تحت مدير المشروع');
         summary.innerHTML = '<span class="co-icon" aria-hidden="true">✓</span><span><strong>' + esc(name) + '</strong>' +
           (spec ? ' · ' + esc(spec) : '') + '<br>هيغطي: ' + esc(tracks) +
           '<br>هيلمس: ' + esc('تقارير المشروع، ملفات المكتب، حالة المهام') +
-          '<br>مكانه: ' + esc(where) +
-          (isNewProj ? '<br>ومعاه: مدير مشروع للمتابعة بيتعمل تلقائي' : '') + '</span>';
+          '<br>مكانه: ' + esc(where) + '</span>';
       }
-      sel.addEventListener('change', refresh);
-      parentSel.addEventListener('change', refresh);
+      if (sel) sel.addEventListener('change', refresh);
+      if (parentSel) parentSel.addEventListener('change', refresh);
       ['#apAgent', '#apSpec', '#apTracks'].forEach(function (q) {
         $(q, root).addEventListener('input', refresh);
       });
@@ -703,9 +706,49 @@
     });
   }
 
+  function openNewProject() {
+    var html =
+      '<div class="modal-head"><h2>مشروع جديد</h2><p>غرفة جديدة + «مدير المشروع» بيتعمل تلقائي.</p></div>' +
+      '<div class="modal-body">' +
+        '<div class="field"><label for="npName">اسم المشروع</label>' +
+          '<input id="npName" type="text" placeholder="مثال: مصاريف الفندق"/></div>' +
+        '<span class="hintline">بعد ما الغرفة تتعمل، ضيف الوكلاء من جواها بـ «+ وكيل في الغرفة».</span>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<button class="btn btn-primary" id="npCreate">إنشاء الغرفة</button>' +
+        '<button class="btn" id="npCancel">إلغاء</button><span class="spacer"></span>' +
+      '</div>';
+    openModal(html, function (root) {
+      var inp = $('#npName', root);
+      inp.focus();
+      $('#npCancel', root).addEventListener('click', closeModal);
+      function create() {
+        var name = inp.value.trim();
+        if (!name) { toast('اكتب اسم المشروع الأول'); inp.focus(); return; }
+        var id = 'p' + Date.now().toString(36);
+        var mgr = mkAgent('mgr-' + id, 'مدير ' + name, 'متابعة الوكلاء',
+          'متابعة الوكلاء والمهام والتصعيد للمالك',
+          'بيتابع الوكلاء اللي تحت إدارته: حالتهم، مهامهم المفتوحة، آخر نشاط، واللي محتاج تصعيد للمالك',
+          ['متابعة', 'تصعيد'], 'active', null, 'view', []);
+        mgr.sup = true;
+        var proj = { id: id, name: name, status: 'waiting', agents: [mgr] };
+        state.projects.push(proj);
+        ensureManagers(proj);
+        addEvent('اتعمل مشروع «' + name + '» ومعاه مدير مشروع');
+        ui.selected = id;
+        save();
+        closeModal();
+        renderAll();
+        toast('اتعملت الغرفة ومعاها «مدير ' + name + '»');
+        openRoomSheet(id);
+      }
+      $('#npCreate', root).addEventListener('click', create);
+      inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') create(); });
+    });
+  }
+
   function approveFrom(root) {
-    var selVal = $('#apProject', root).value;
-    var newName = $('#apNewName', root).value.trim();
+    var target = $('#apProject', root) ? byId($('#apProject', root).value) : null;
     var agentName = $('#apAgent', root).value.trim();
     var spec = $('#apSpec', root).value.trim();
     var role = $('#apRole', root).value.trim();
@@ -713,9 +756,7 @@
     var kind = $('#apKind', root) && $('#apKind', root).value === 'expenses' ? 'expenses' : 'view';
     var parentId = $('#apParent', root) && $('#apParent', root).value ? $('#apParent', root).value : null;
 
-    var target = selVal === '__new' ? null : byId(selVal);
-    var projectName = target ? target.name : newName;
-    if (!projectName) { toast('اكتب اسم المشروع الأول'); $('#apNewName', root).focus(); return; }
+    if (!target) { toast('اعمل غرفة الأول من «+ مشروع جديد»'); return; }
     if (!agentName) { toast('اكتب اسم الوكيل'); $('#apAgent', root).focus(); return; }
 
     var touch = ['تقارير المشروع', 'ملفات المكتب', 'حالة المهام'];
@@ -724,24 +765,14 @@
       name: agentName, role: role || 'متخصص',
       specialism: spec || role || 'وكيل',
       tracks: tracks || '—', touch: touch, kind: kind,
-      status: 'active', parentId: target ? parentId : null, tasks: [], results: []
+      status: 'active', parentId: parentId, tasks: [], results: []
     };
 
-    if (target) {
-      target.agents = agentsOf(target).concat([agent]);
-      if (state.pending && state.pending.projectName === target.name) state.pending = null;
-      var par = agent.parentId ? agentById(target, agent.parentId) : null;
-      addEvent('تمت الموافقة على «' + agentName + '» في ' + roomNo(indexOfId(target.id)) + (par ? ' تحت ' + par.name : ' كمدير'));
-      ui.selected = target.id;
-    } else {
-      var id = 'p' + Date.now().toString(36);
-      var proj = { id: id, name: projectName, status: 'waiting', agents: [agent] };
-      state.projects.push(proj);
-      ensureManagers(proj);
-      if (state.pending && state.pending.projectName === projectName) state.pending = null;
-      addEvent('تمت الموافقة على «' + agentName + '» — غرفة جديدة: ' + projectName);
-      ui.selected = id;
-    }
+    target.agents = agentsOf(target).concat([agent]);
+    if (state.pending && state.pending.projectName === target.name) state.pending = null;
+    var par = agent.parentId ? agentById(target, agent.parentId) : null;
+    addEvent('تمت الموافقة على «' + agentName + '» في ' + roomNo(indexOfId(target.id)) + (par ? ' تحت ' + par.name : ' كمدير'));
+    ui.selected = target.id;
     ui.selectedAgent = agent.id;
     save();
     closeModal();
@@ -1047,6 +1078,14 @@
           Object.keys(STATUS).map(function (k) {
             return '<option value="' + k + '"' + (k === statusOf(p) ? ' selected' : '') + '>' + STATUS[k].label + '</option>';
           }).join('') + '</select></div>' +
+        '<div class="field"><label>لون المشروع</label>' +
+          '<div class="chips color-chips" id="edColor">' +
+            '<button class="btn btn-mini color-chip' + (p.color ? '' : ' is-on') + '" type="button" data-color="">افتراضي</button>' +
+            AGENT_HEX.map(function (c) {
+              return '<button class="btn btn-mini color-chip' + (p.color === c ? ' is-on' : '') + '" type="button" data-color="' + c + '" style="background:' + c + '"></button>';
+            }).join('') +
+          '</div>' +
+          '<span class="hintline">بيتطبق على لون الغرفة والوكلاء اللي ملهاش لون خاص. بيتحفظ على طول.</span></div>' +
         '<p class="hintline">أسماء الوكلاء وتخصصاتهم ومهامهم بتتعدل من كارت الوكيل في الغرفة أو من الشريط الجانبي.</p>' +
       '</div>' +
       '<div class="modal-foot">' +
@@ -1057,6 +1096,17 @@
       '</div>';
     openModal(html, function (root) {
       $('#edCancel', root).addEventListener('click', closeModal);
+      var edc = $('#edColor', root);
+      if (edc) edc.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('[data-color]') : null;
+        if (!b) return;
+        var c = b.getAttribute('data-color') || '';
+        p.color = /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null;
+        save();
+        Array.prototype.forEach.call(edc.querySelectorAll('[data-color]'), function (x) { x.classList.toggle('is-on', x === b); });
+        renderAll(); syncScene();
+        toast(p.color ? 'لون المشروع اتغير' : 'رجع لون المشروع الافتراضي');
+      });
       $('#edSave', root).addEventListener('click', function () {
         var name = $('#edName', root).value.trim() || p.name;
         if (name !== p.name) addEvent('تم تغيير اسم مشروع «' + p.name + '» لـ «' + name + '»');
@@ -2620,6 +2670,8 @@
   }
 
   function wire() {
+    var bnp = $('#btnNewProj');
+    if (bnp) bnp.addEventListener('click', openNewProject);
     var bo = $('#btnOwner');
     if (bo) bo.addEventListener('click', openOwner);
     var bm = $('#btnMeets');
