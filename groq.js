@@ -117,6 +117,69 @@
     }
   }
 
+  async function chatStream(opts) {
+    var key = opts.key, model = opts.model, signal = opts.signal;
+    var body = {
+      model: model,
+      messages: opts.messages,
+      temperature: opts.temperature == null ? 0.5 : opts.temperature,
+      max_tokens: opts.maxTokens || 800,
+      stream: true
+    };
+    var r;
+    try {
+      r = await fetch(BASE + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+        body: JSON.stringify(body),
+        signal: signal
+      });
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e;
+      throw { code: 'network', text: 'مش قادر أوصل لـ api.groq.com من المتصفح. اتأكد من النت.' };
+    }
+    if (!r.ok) {
+      var t = await r.text();
+      var err = friendly(r.status, errText(r.status, t));
+      err.status = r.status;
+      throw err;
+    }
+    var ctype = r.headers.get('content-type') || '';
+    if (!r.body || !r.body.getReader || ctype.indexOf('event-stream') === -1) {
+      var raw = await r.text(), out = '';
+      try {
+        var j = JSON.parse(raw);
+        out = (((j.choices || [])[0] || {}).message || {}).content || '';
+      } catch (e) { out = ''; }
+      if (!out) throw { code: 'parse', text: 'رد غير مفهوم من Groq.' };
+      if (opts.onDelta) opts.onDelta(out);
+      return { text: out, model: model };
+    }
+    var reader = r.body.getReader();
+    var dec = new TextDecoder();
+    var buf = '', full = '';
+    while (true) {
+      var chunk = await reader.read();
+      if (chunk.done) break;
+      buf += dec.decode(chunk.value, { stream: true });
+      var lines = buf.split('\n');
+      buf = lines.pop();
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        if (!line || line.indexOf('data:') !== 0) continue;
+        var payload = line.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          var jj = JSON.parse(payload);
+          var d = jj.choices && jj.choices[0] && jj.choices[0].delta;
+          var c = d && d.content;
+          if (c) { full += c; if (opts.onDelta) opts.onDelta(c); }
+        } catch (e) { /* partial line */ }
+      }
+    }
+    return { text: full, model: model };
+  }
+
   window.Groq = {
     DEFAULT_MODEL: DEFAULT_MODEL,
     cfg: readCfg,
@@ -124,6 +187,7 @@
     clear: clearCfg,
     listModels: listModels,
     pickModel: pickModel,
-    chat: chat
+    chat: chat,
+    chatStream: chatStream
   };
 })();
