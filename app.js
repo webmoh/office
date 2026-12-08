@@ -18,8 +18,8 @@
     paused: { label: 'متوقف', hex: '#8a97ae', css: 'paused' }
   };
   var ACCENTS = ['#38d6b6', '#8f7df8', '#f2b544', '#59a8f5', '#ef8fb4', '#43d97f'];
-  var BUILD = 'v0.2.0 · 2026-12-08';
-  var memOnly = false;
+  var BUILD = 'v0.2.1 · 2026-12-08';
+  var memOnly = false, rtTimer = null;
   var sceneMounted = false;
   function isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
 
@@ -196,6 +196,23 @@
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
     catch (e) { memOnly = true; }
     if (window.Sync) { try { Sync.push(syncPayload()); } catch (e) {} }
+    if (window.Sync && Sync.rt && Sync.hasSecret()) {
+      if (rtTimer) clearTimeout(rtTimer);
+      rtTimer = setTimeout(function () {
+        rtTimer = null;
+        try { Sync.rt.send({ from: Sync.rt.id, savedAt: state.savedAt, data: syncPayload() }); } catch (e) {}
+      }, 220);
+    }
+  }
+
+  function rtLabel() {
+    if (!window.Sync || !Sync.rt) return 'مش متاح';
+    if (!Sync.hasSecret()) return 'محتاج رمز المزامنة';
+    var st = Sync.rt.state();
+    if (st === 'live') return 'متصل لحظي';
+    if (st === 'connecting') return 'بيوصل…';
+    if (st === 'stale') return 'غير متصل — بيحاول يرجع';
+    return 'غير متصل';
   }
 
   function syncLabel() {
@@ -215,6 +232,8 @@
     chip.classList.toggle('is-bad', st !== 'saving');
     var lab = $('#stSyncState');
     if (lab) lab.textContent = syncLabel() + (Sync.lastOk() ? ' · آخر مزامنة ' + hhmm(Sync.lastOk()) : '');
+    var rt = $('#stRt');
+    if (rt) rt.textContent = rtLabel();
   }
   function addEvent(text) {
     state.events.unshift({ ts: Date.now(), text: text });
@@ -556,7 +575,6 @@
     }).join('') + '</div>';
   }
 
-  var ROLE_SUGGESTIONS = ['وكيل التحصيلات', 'وكيل المخزن والتكاليف', 'وكيل المذاكرة', 'وكيل البريفنج', 'مراجع مصاريف'];
 
   function parentOptions(p, selected) {
     var out = '<option value=""' + (!selected ? ' selected' : '') + '>مدير المشروع — فوق الكل (مفيش وكيل فوقه)</option>';
@@ -607,9 +625,6 @@
         '<div class="field"><label for="apRole">الدور في المشروع</label>' +
           '<input id="apRole" type="text" value="' + esc(pf.role || '') + '" placeholder="مدير المشروع أو متخصص"/>' +
         '</div>' +
-        '<div class="chips" id="apSuggest">' + ROLE_SUGGESTIONS.map(function (r) {
-          return '<span class="chip chip-suggest" data-role="' + esc(r) + '">' + esc(r) + '</span>';
-        }).join('') + '</div>' +
         '<div class="field"><label for="apKind">نوع الوكيل</label>' +
           '<select id="apKind">' +
             '<option value="view"' + (pf.kind === 'expenses' ? '' : ' selected') + '>عرض ومتابعة وشات (مجاني)</option>' +
@@ -661,14 +676,6 @@
         $(q, root).addEventListener('input', refresh);
       });
       refresh();
-      $('#apSuggest', root).addEventListener('click', function (ev) {
-        var t = ev.target.closest('[data-role]');
-        if (!t) return;
-        var v = t.getAttribute('data-role');
-        if (!/^وكيل /.test(v)) $('#apSpec', root).value = v;
-        if (!$('#apAgent', root).value) $('#apAgent', root).value = v;
-        refresh();
-      });
       $('#apCancel', root).addEventListener('click', closeModal);
       $('#apApprove', root).addEventListener('click', function () { approveFrom(root); });
     });
@@ -1080,6 +1087,34 @@
     });
   }
 
+  /* one place that takes a newer remote snapshot: last save wins by savedAt.
+     local-only things (runs, chats, meetings, briefs, the key) never travel. */
+  function adoptRemote(data, remoteAt, quiet) {
+    if (!data || !data.projects || data.projects.length === undefined) return false;
+    if (!(Number(remoteAt) > (Number(state.savedAt) || 0))) return false;
+    var localRuns = state.runs || {}, localChats = state.chats || {}, localMode = state.mode;
+    var localMeetings = state.meetings || [], localBriefs = state.briefs || {};
+    var next = normalize(data);
+    var live = {};
+    next.projects.forEach(function (pr) { pr.agents.forEach(function (a) { live[a.id] = true; }); });
+    next.runs = {};
+    Object.keys(localRuns).forEach(function (k) { if (live[k]) next.runs[k] = localRuns[k]; });
+    next.chats = {};
+    Object.keys(localChats).forEach(function (k) { if (live[k]) next.chats[k] = localChats[k]; });
+    next.mode = localMode;
+    next.meetings = localMeetings;
+    next.briefs = localBriefs;
+    next.keyEnc = state.keyEnc || next.keyEnc || null;
+    next.savedAt = Number(remoteAt);
+    state = next;
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+    if (window.__office) window.__office.state = state;
+    renderAll(); renderSync();
+    adoptCloudKey();
+    if (!quiet) toast('المكتب اتحدّث من جهاز تاني');
+    return true;
+  }
+
   function adoptCloudKey() {
     if (!window.KeyVault || !window.Groq) return Promise.resolve(false);
     if (Groq.cfg().key) return Promise.resolve(false);
@@ -1463,6 +1498,7 @@
           '<span class="hintline">الرمز بيتخزن في المتصفح ده بس، ومش بيتبعت لأي مكان غير مشروع المزامنة بتاعك. اللي بيترفع: المشاريع والوكلاء ومهامهم بس — مش مفتاح Groq، ولا نتايج المراجعات، ولا الشات، ولا أسماء أي ملفات.</span>' +
         '</div>' +
         '<div class="cost-line"><span aria-hidden="true">●</span><span>حالة المزامنة: <strong id="stSyncState">' + esc(syncLabel()) + '</strong></span>' +
+        '<div class="cost-line"><span aria-hidden="true">●</span><span>المزامنة اللحظية: <strong id="stRt">' + esc(rtLabel()) + '</strong></span></div>' +
           '<button class="btn btn-mini" id="stSyncNow" type="button" style="margin-inline-start:auto">زامن دلوقتي</button></div>' +
         '<div class="field"><label>نسخة احتياطية</label><div class="chips"><button class="btn" id="stExport" type="button">تنزيل نسخة JSON (من غير المفتاح)</button></div></div>' +
         '<div class="field"><label>نسخة التطبيق</label><div class="sh-row"><span class="sh-label">مبنية بتاريخ</span><span class="sh-val" id="stBuild">' + esc(BUILD) + '</span></div>' +
@@ -1741,6 +1777,35 @@
   /* ---------------- agent chat ---------------- */
   var chatUI = { agentId: null, busy: false, abort: null, lastUser: '', asks: 0 };
 
+  function agentData(p, a) {
+    var st = STATUS[a.status] || STATUS.active;
+    var tasks = (a.tasks || []);
+    var open = tasks.filter(function (t) { return !t.done; });
+    var done = tasks.filter(function (t) { return t.done; });
+    var last = (a.results || [])[0] || null;
+    var pend = (state.pending && state.pending.projectName === p.name) ? 1 : 0;
+    var names = agentsOf(p).map(function (x) { return x.name; });
+    var evs = (state.events || []).filter(function (e) {
+      if (!e || !e.text) return false;
+      if (e.text.indexOf(p.name) !== -1) return true;
+      for (var i = 0; i < names.length; i++) if (names[i] && e.text.indexOf(names[i]) !== -1) return true;
+      return false;
+    }).slice(0, 2);
+    return [
+      'بياناتك الحقيقية من حالة المكتب (دي مش تخمين، استخدمها في الرد):',
+      '- اسمك: ' + a.name + ' · دورك: ' + (a.role || '—') + ' · تخصصك: ' + (a.specialism || '—'),
+      '- مشروعك: «' + p.name + '» · حالة المشروع: ' + ((STATUS[statusOf(p)] || STATUS.active).label),
+      '- حالتك دلوقتي: ' + st.label,
+      '- مهامك: ' + (tasks.length ? (tasks.length + ' مهمة — ' + open.length + ' مفتوحة و' + done.length + ' خلصت') : 'مفيش مهام مسجلة'),
+      open.length ? '- المهام المفتوحة: ' + open.slice(0, 6).map(function (t) { return t.text + ' [مفتوحة]'; }).join(' | ') : '- مفيش مهام مفتوحة عندك دلوقتي.',
+      done.length ? '- آخر مهام خلصتها: ' + done.slice(0, 3).map(function (t) { return t.text + ' [خلصت]'; }).join(' | ') : '',
+      '- آخر نشاط ليك: ' + (last ? ((last.title || 'نتيجة') + ' · ' + relTime(last.at)) : 'مفيش نشاط مسجل'),
+      '- طلبات موافقة معلقة في مشروعك: ' + (pend ? (pend + ' — بانتظار قرار المالك') : 'مفيش'),
+      evs.length ? '- آخر أحداث في مشروعك: ' + evs.map(function (e) { return e.text + ' (' + relTime(e.ts) + ')'; }).join(' | ') : '- مفيش أحداث مسجلة في مشروعك',
+      'لو الإجابة موجودة في البيانات دي، قولها بالأرقام اللي فوق. متقولش «مفيش عندي بيانات» غير لو فعلاً مفيش حاجة مسجلة.'
+    ].filter(Boolean).join('\n');
+  }
+
   function chatBrief(p, a) {
     var par = a.parentId ? agentById(p, a.parentId) : null;
     var others = agentsOf(p).filter(function (x) { return x.id !== a.id; });
@@ -1755,10 +1820,11 @@
         : 'مفيش زمايل تانيين في المشروع.',
       a.tracks ? ('بتغطي: ' + a.tracks + '.') : '',
       (a.touch && a.touch.length) ? ('مسموح تقرا: ' + a.touch.join('، ') + '.') : '',
+      agentData(p, a),
       'قواعد الرد:',
       '- رد بالمصري، قصير ومباشر، من غير مقدمات ولا مبالغة.',
       '- متخرجش عن تخصصك. لو الطلب برا شغلك، قول كده بصراحة واقترح مين في المكتب يقدر يساعد.',
-      '- متألفش أرقام عن شغله. أي رقم تقوله لازم يكون جاي من رسالة كتبها هو في الشات ده. لو محتاج رقم مش موجود، اطلبه منه.',
+      '- متألفش أرقام. أي رقم تقوله لازم يكون من البيانات اللي فوق أو من رسالة كتبها هو في الشات. لو الرقم مش موجود فيهم، اطلبه منه.',
       '- لو مش عارف، قول مش عارف.',
       '- متدعيش إنك عدلت أو راجعت أي نظام خارج الشات.',
       (function () {
@@ -1806,7 +1872,7 @@
         return '<div class="xchg ' + (m.role === 'xask' ? 'is-ask' : 'is-got') + '">' +
           '<div class="xwho">' + head + '</div>' +
           '<div class="xq">' + esc(m.q) + '</div>' +
-          (m.answer ? '<div class="xa"><span class="xal">الرد:</span> ' + esc(m.answer) + '</div>'
+          (m.answer ? '<div class="xa"><span class="xal">' + (m.role === 'xask' ? '← الرد:' : '← ردّك:') + '</span> ' + esc(m.answer) + '</div>'
                     : (m.err ? '<div class="xa is-err">' + esc(m.err) + '</div>'
                              : '<div class="xa is-wait">مستني الرد…</div>')) +
           '<div class="mtime">' + esc(hhmm(m.at)) + '</div></div>';
@@ -1902,7 +1968,8 @@
     addEvent('«' + f.a.name + '» راح لـ«' + t.a.name + '» في مشروع «' + t.p.name + '» يسأله');
     var sys = chatBrief(t.p, t.a) + '\n' +
       'ملاحظة: السؤال جاي من وكيل تاني في نفس المكتب («' + f.a.name + '» من مشروع «' + f.p.name + '»). ' +
-      'رد من بريفك ومعلوماتك بس، مختصر ومباشر، ومن غير أي سطر [[ASK]]. لو مش من اختصاصك قول كده.';
+      'رد من بريفك وبياناتك بس، مختصر ومباشر، ومن غير أي سطر [[ASK]]. ' +
+      'متعيدش السؤال في ردك ولا تنقل كلام الوكيل التاني، اكتب الإجابة بس. لو مش من اختصاصك قول كده.';
     Groq.chat({
       key: cfg.key, model: cfg.model, maxTokens: 500, signal: chatUI.abort ? chatUI.abort.signal : undefined,
       messages: [{ role: 'system', content: sys }, { role: 'user', content: 'سؤال من ' + f.a.name + ': ' + q }]
@@ -1914,7 +1981,9 @@
       if (chatUI.agentId === f.a.id || chatUI.agentId === t.a.id) renderChatMsgs();
       addEvent('«' + t.a.name + '» رد على «' + f.a.name + '»');
       if (window.OfficeScene && OfficeScene.hold) OfficeScene.hold(f.a.id, 2600);
-      finalReply(f, '[' + t.a.name + ' بعتلك الرد ده: ' + ans + ']\nرد على سؤالي الأصلي بالاعتماد على الرد ده، في سطرين بالكتير.',
+      finalReply(f, '[' + t.a.name + ' بعتلك الرد ده: ' + ans + ']\n' +
+        'السؤال والرد ظاهرين للمستخدم في بلوك لوحده، فمتكررش السؤال ولا تعيد نص الرد. ' +
+        'اكتب سطر واحد بس فيه استنتاج أو خطوة تالية، ولو مفيش حاجة تضيفها اكتب: تمام، ده اللي محتاجه.',
         stream, mtext, box, list, retryMsg);
     }).catch(function (err) {
       var why = (err && err.text) || 'مش قادر أكلمه دلوقتي.';
@@ -1925,7 +1994,8 @@
       if (chatUI.agentId === f.a.id || chatUI.agentId === t.a.id) renderChatMsgs();
       addEvent('«' + f.a.name + '» مقدرش يوصل لـ«' + t.a.name + '»');
       if (window.OfficeScene && OfficeScene.hold) OfficeScene.hold(f.a.id, 1200);
-      finalReply(f, '[' + t.a.name + ' مردش عليك: ' + why + ']\nقول للمستخدم بصراحة إنك سألت ومردش، ورد باللي عندك.',
+      finalReply(f, '[' + t.a.name + ' مردش عليك: ' + why + ']\n' +
+        'السؤال ظاهر في بلوك لوحده، فمتكررش نصه. قول في سطر إنه مردش، ورد باللي عندك.',
         stream, mtext, box, list, retryMsg);
     });
   }
@@ -2269,32 +2339,14 @@
         if (Sync.hasSecret()) Sync.flush(syncPayload()).then(function () { renderSync(); });
       });
       adoptCloudKey();
+      if (Sync.rt) {
+        Sync.onRt = renderSync;
+        Sync.rt.onRemote(function (m) { adoptRemote(m && m.data, Number(m && m.savedAt) || 0, false); });
+        Sync.rt.connect();
+      }
       if (Sync.hasSecret()) {
         Sync.pull().then(function (r) {
-          if (r && r.ok && r.data && r.data.projects && r.data.projects.length !== undefined) {
-            var remoteAt = Number(r.data.savedAt) || 0;
-            var localAt = Number(state.savedAt) || 0;
-            if (remoteAt > localAt) {
-              var localRuns = state.runs || {}, localChats = state.chats || {}, localMode = state.mode;
-              var next = normalize(r.data);
-              var live = {};
-              next.projects.forEach(function (p) { p.agents.forEach(function (a) { live[a.id] = true; }); });
-              next.runs = {};
-              Object.keys(localRuns).forEach(function (k) { if (live[k]) next.runs[k] = localRuns[k]; });
-              next.chats = {};
-              Object.keys(localChats).forEach(function (k) { if (live[k]) next.chats[k] = localChats[k]; });
-              next.mode = localMode;
-              next.meetings = state.meetings || [];
-              next.keyEnc = state.keyEnc || next.keyEnc || null;
-              next.savedAt = remoteAt;
-              state = next;
-              try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
-              window.__office.state = state;
-              renderAll(); renderSync();
-              adoptCloudKey();
-              toast('تم تحديث المكتب من السحابة');
-            }
-          }
+          if (r && r.ok && r.data) adoptRemote(r.data, Number(r.data.savedAt) || 0, true);
           renderSync();
         });
       }
