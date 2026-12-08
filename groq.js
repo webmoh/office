@@ -31,7 +31,21 @@
     return msg || ('HTTP ' + status);
   }
 
+  function isToolErr(txt) { return /called a tool|tool choice is none/i.test(String(txt || '')); }
+  function harden(payload) {
+    var msgs = (payload.messages || []).slice();
+    var line = '\nممنوع استخدام أي أدوات أو function calling — مفيش أدوات متاحة في الطلب ده. اكتب رد نصي عادي بس، ومن غير أي شكل يشبه استدعاء دالة.';
+    if (msgs[0] && msgs[0].role === 'system') msgs[0] = { role: 'system', content: String(msgs[0].content || '') + line };
+    else msgs.unshift({ role: 'system', content: line });
+    var out = {};
+    for (var k in payload) out[k] = payload[k];
+    out.messages = msgs;
+    out.temperature = 0.35;
+    return out;
+  }
+
   function friendly(status, msg) {
+    if (isToolErr(msg)) return { code: 'tools', text: 'الموديل حاول ينفذ أداة والطلب مفيهوش أدوات فـ Groq رفضه (400). جرّب تاني، ولو اتكرر غيّر الموديل من الإعدادات لـ llama-3.3-70b-versatile.' };
     if (status === 401 || status === 403) return { code: 'auth', text: 'المفتاح مرفوض (' + status + '). ' + msg };
     if (status === 429) return { code: 'rate', text: 'الحد المجاني خلص مؤقتًا (429). استنى شوية وجرب تاني. ' + msg };
     if (status === 404 || /model/i.test(msg)) return { code: 'model', text: 'الموديل مش متاح للمفتاح ده (' + status + '). ' + msg };
@@ -94,6 +108,13 @@
       }
       var text = await r.text();
       if (!r.ok) {
+        // gpt-oss sometimes emits a tool call with no tools in the request; retry once
+        // with an explicit no-tools system line before giving up
+        if (isToolErr(text) && !payload._toolRetry) {
+          var hp = harden(payload);
+          hp._toolRetry = true;
+          return call(hp);
+        }
         var err = friendly(r.status, errText(r.status, text));
         err.status = r.status;
         err.raw = text.slice(0, 300);
@@ -146,6 +167,16 @@
     }
     if (!r.ok) {
       var t = await r.text();
+      if (isToolErr(t)) {
+        // same tool-call quirk while streaming: answer once without streaming
+        var hp2 = harden({ messages: opts.messages });
+        var r2 = await chat({
+          key: key, model: model, messages: hp2.messages, maxTokens: opts.maxTokens || 900,
+          effort: opts.effort, temperature: 0.35
+        });
+        if (opts.onDelta && r2.text) opts.onDelta(r2.text);
+        return r2;
+      }
       var err = friendly(r.status, errText(r.status, t));
       err.status = r.status;
       throw err;
