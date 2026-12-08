@@ -18,7 +18,7 @@
     paused: { label: 'متوقف', hex: '#8a97ae', css: 'paused' }
   };
   var ACCENTS = ['#38d6b6', '#8f7df8', '#f2b544', '#59a8f5', '#ef8fb4', '#43d97f'];
-  var BUILD = 'v0.1.0 · 2026-12-08';
+  var BUILD = 'v0.2.0 · 2026-12-08';
   var memOnly = false;
   var sceneMounted = false;
   function isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
@@ -118,6 +118,7 @@
           kind: a.kind === 'expenses' ? 'expenses' : 'view',
           status: STATUS[a.status] ? a.status : (STATUS[x.status] ? x.status : 'active'),
           parentId: a.parentId || null,
+          sup: !!a.sup,
           tasks: Array.isArray(a.tasks) ? a.tasks.map(function (t, k) {
             return { id: t.id || ('t' + k + Math.random().toString(36).slice(2, 5)), text: String(t.text || ''), done: !!t.done, dep: t.dep || null };
           }) : [],
@@ -162,6 +163,7 @@
     });
     p.chats = chats;
     p.savedAt = typeof p.savedAt === 'number' ? p.savedAt : 0;
+    p.projects.forEach(ensureManagers);
     return p;
   }
   /* Only structure + task data ever leaves for the cloud: no key, no results,
@@ -180,7 +182,7 @@
           agents: agentsOf(p).map(function (a) {
             return {
               id: a.id, name: a.name, role: a.role, specialism: a.specialism, status: a.status,
-              parentId: a.parentId, kind: a.kind, tracks: a.tracks, touch: a.touch,
+              parentId: a.parentId, sup: !!a.sup, kind: a.kind, tracks: a.tracks, touch: a.touch,
               tasks: (a.tasks || []).map(function (t) { return { id: t.id, text: t.text, done: !!t.done }; })
             };
           })
@@ -240,8 +242,34 @@
     return -1;
   }
   function agentsOf(p) { return (p && p.agents) || []; }
+  /* every project has exactly one supervision manager (sup). Everyone else
+     reports to him and keeps their own specialism. */
+  function ensureManagers(p) {
+    var list = agentsOf(p);
+    if (!list.length) return null;
+    var sup = list.filter(function (a) { return a.sup; })[0];
+    if (!sup) {
+      var id = 'mgr-' + p.id;
+      if (list.some(function (a) { return a.id === id; })) id = id + '-' + Math.random().toString(36).slice(2, 5);
+      sup = mkAgent(id, 'مدير ' + p.name, 'متابعة الوكلاء',
+        'متابعة الوكلاء والمهام والتصعيد للمالك',
+        'بيتابع الوكلاء اللي تحت إدارته: حالتهم، مهامهم المفتوحة، آخر نشاط، واللي محتاج تصعيد للمالك',
+        ['متابعة', 'تصعيد'], 'active', null, 'view', []);
+      sup.sup = true;
+      list.unshift(sup);
+    }
+    sup.parentId = null;
+    list.forEach(function (a) {
+      if (a === sup) return;
+      a.parentId = sup.id;
+      if (/مدير المشروع/.test(a.role || '')) a.role = a.specialism || 'متخصص';
+    });
+    return sup;
+  }
+
   function managerOf(p) {
     var l = agentsOf(p), i;
+    for (i = 0; i < l.length; i++) if (l[i].sup) return l[i];
     for (i = 0; i < l.length; i++) if (!l[i].parentId) return l[i];
     return l[0] || null;
   }
@@ -366,7 +394,8 @@
           '<div class="arow' + (ui.selectedAgent === a.id ? ' is-sel' : '') + (askName ? ' is-asking' : '') + '" data-agent="' + esc(a.id) + '" role="button" tabindex="0">' +
             '<span class="dot ' + ast.css + '"></span>' +
             '<span class="arow-name">' + esc(a.name) + '</span>' +
-            (!a.parentId ? '<span class="arow-mgr" title="مدير المشروع">مدير</span>' : '') +
+            (a.sup ? '<span class="arow-mgr" title="مدير المشروع">مدير</span>' : '') +
+            (a.sup ? '<button class="arow-brief" data-brief="' + esc(a.id) + '" title="بريف المتابعة" aria-label="بريف متابعة ' + esc(a.name) + '">◈</button>' : '') +
             '<span class="arow-role">' + esc(askName ? ('بيسأل ' + askName) : (a.specialism || a.role || '')) + '</span>' +
             (run ? '<span class="arow-run" title="فيه نتيجة محفوظة">✓</span>' : '') +
             '<button class="arow-chat" data-chat="' + esc(a.id) + '" title="شات الوكيل" aria-label="شات ' + esc(a.name) + '">' + CHAT_ICON + '</button>' +
@@ -619,11 +648,12 @@
         var tracks = $('#apTracks', root).value.trim() || 'لسه مش محدد';
         var parId = isNewProj ? '' : parentSel.value;
         var par = parId && cur ? agentById(cur, parId) : null;
-        var where = isNewProj ? 'مدير المشروع الجديد' : (par ? 'تحت «' + par.name + '»' : 'مدير المشروع — فوق الكل');
+        var where = isNewProj ? 'وكيل متخصص تحت مدير مشروع بيتعمل تلقائي' : (par ? 'تحت «' + par.name + '»' : 'تحت مدير المشروع');
         summary.innerHTML = '<span class="co-icon" aria-hidden="true">✓</span><span><strong>' + esc(name) + '</strong>' +
           (spec ? ' · ' + esc(spec) : '') + '<br>هيغطي: ' + esc(tracks) +
           '<br>هيلمس: ' + esc('تقارير المشروع، ملفات المكتب، حالة المهام') +
-          '<br>مكانه: ' + esc(where) + '</span>';
+          '<br>مكانه: ' + esc(where) +
+          (isNewProj ? '<br>ومعاه: مدير مشروع للمتابعة بيتعمل تلقائي' : '') + '</span>';
       }
       sel.addEventListener('change', refresh);
       parentSel.addEventListener('change', refresh);
@@ -662,7 +692,7 @@
     var touch = ['تقارير المشروع', 'ملفات المكتب', 'حالة المهام'];
     var agent = {
       id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
-      name: agentName, role: role || (parentId ? 'متخصص' : 'مدير المشروع'),
+      name: agentName, role: role || 'متخصص',
       specialism: spec || role || 'وكيل',
       tracks: tracks || '—', touch: touch, kind: kind,
       status: 'active', parentId: target ? parentId : null, tasks: [], results: []
@@ -676,7 +706,9 @@
       ui.selected = target.id;
     } else {
       var id = 'p' + Date.now().toString(36);
-      state.projects.push({ id: id, name: projectName, status: 'waiting', agents: [agent] });
+      var proj = { id: id, name: projectName, status: 'waiting', agents: [agent] };
+      state.projects.push(proj);
+      ensureManagers(proj);
       if (state.pending && state.pending.projectName === projectName) state.pending = null;
       addEvent('تمت الموافقة على «' + agentName + '» — غرفة جديدة: ' + projectName);
       ui.selected = id;
@@ -1063,6 +1095,93 @@
     });
   }
 
+  /* ---------------- manager brief (supervision only) ---------------- */
+  function briefRoster(p) {
+    var mgr = managerOf(p);
+    var kids = agentsOf(p).filter(function (a) { return a !== mgr; });
+    var pend = (state.pending && state.pending.projectName === p.name) ? 1 : 0;
+    var rows = kids.map(function (a) {
+      var st = STATUS[a.status] || STATUS.active;
+      var open = (a.tasks || []).filter(function (t) { return !t.done; });
+      var last = (a.results || [])[0] || null;
+      var blocked = a.status === 'waiting' ? (open[0] ? open[0].text : 'مستني رد') : '';
+      return '<div class="bf-row">' +
+          '<div class="bf-top"><span class="dot ' + st.css + '"></span><strong>' + esc(a.name) + '</strong>' +
+            '<span class="bf-st" style="color:' + st.hex + '">' + st.label + '</span></div>' +
+          '<div class="bf-line"><span class="bf-k">مهام مفتوحة</span><span>' + (open.length ? (open.length + ' · ' + esc(open.slice(0, 2).map(function (t) { return t.text; }).join('، '))) : 'مفيش') + '</span></div>' +
+          '<div class="bf-line"><span class="bf-k">آخر نشاط</span><span>' + (last ? (esc(last.title || 'نتيجة') + ' · ' + esc(hhmm(last.at))) : 'مفيش نشاط مسجل') + '</span></div>' +
+          (blocked ? '<div class="bf-line"><span class="bf-k">واقف على</span><span>' + esc(blocked) + '</span></div>' : '') +
+        '</div>';
+    });
+    var plain = kids.map(function (a) {
+      var open = (a.tasks || []).filter(function (t) { return !t.done; });
+      var last = (a.results || [])[0] || null;
+      return '- ' + a.name + ' (' + (a.specialism || a.role || 'وكيل') + '): حالة ' + ((STATUS[a.status] || STATUS.active).label) +
+        ' | مهام مفتوحة: ' + (open.length ? open.map(function (t) { return t.text; }).join('، ') : 'مفيش') +
+        ' | آخر نشاط: ' + (last ? (last.title || 'نتيجة') : 'مفيش') +
+        (a.status === 'waiting' ? ' | واقف على: ' + (open[0] ? open[0].text : 'مستني') : '');
+    }).join('\n');
+    return { mgr: mgr, kids: kids, pend: pend, rows: rows, plain: plain };
+  }
+
+  function openBrief(p) {
+    var r = briefRoster(p);
+    var b = (state.briefs || {})[p.id] || null;
+    openModal('<div class="modal-head"><h2>بريف المتابعة</h2><p>' + esc(p.name) + ' · ' + (r.mgr ? esc(r.mgr.name) : '—') + '</p></div>' +
+      '<div class="modal-body">' +
+        '<div class="bf-sum"><span class="bf-k">طلبات موافقة معلقة في المشروع</span><span class="bf-num">' + r.pend + '</span></div>' +
+        '<div class="bf-list">' + (r.rows.length ? r.rows.join('') : '<p class="hintline">مفيش وكلاء تحت المدير لسه.</p>') + '</div>' +
+        '<div class="field"><label>سطر المتابعة</label><div class="bf-line-text" id="bfOut">' +
+          (b ? esc(b.text).replace(/\n/g, '<br>') : 'لسه مكتوبش. اضغط «اكتب سطر المتابعة» — نداء واحد للمدير، مش نداء لكل وكيل.') + '</div>' +
+          (b ? '<span class="hintline">اتكتب ' + esc(hhmm(b.at)) + '</span>' : '') + '</div>' +
+        '<div class="test-out" id="bfErr" hidden></div>' +
+      '</div>' +
+      '<div class="modal-foot"><button class="btn btn-primary" id="bfRun">' + (b ? 'حدّث سطر المتابعة' : 'اكتب سطر المتابعة') + '</button>' +
+        '<button class="btn" id="bfClose">تمام</button></div>',
+      function (root) {
+        $('#bfClose', root).addEventListener('click', closeModal);
+        $('#bfRun', root).addEventListener('click', function () { runBrief(p, root); });
+      });
+  }
+
+  function runBrief(p, root) {
+    var r = briefRoster(p);
+    if (!r.mgr) return;
+    var err = $('#bfErr', root);
+    function fail(msg) {
+      if (err) { err.hidden = false; err.className = 'test-out bad'; err.textContent = msg; }
+    }
+    if (!hasKey()) { fail('محتاج مفتاح Groq — ضيفه من الإعدادات.'); return; }
+    var btn = $('#bfRun', root), out = $('#bfOut', root);
+    if (btn) { btn.disabled = true; btn.textContent = 'بيكتب…'; }
+    if (out) out.textContent = 'بيكتب…';
+    var cfg = Groq.cfg();
+    var sys = chatBrief(p, r.mgr) + '\n' +
+      'انت مدير متابعة، دورك متابعة بس ومش متخصص في مجال الوكلاء. اكتب سطر متابعة قصير للمالك:\n' +
+      '- حالة كل وكيل تحتك في سطر واحد مختصر (3-5 سطور بالكتير للكل).\n' +
+      '- اللي واقف وسببه.\n' +
+      '- آخر سطر يبدأ بـ «تصعيد للمالك:» واكتب اللي محتاج قرار منه، أو «مفيش حاجة محتاجة تصعيد».\n' +
+      'من غير مقدمات ولا مبالغة، ومتألفش أرقام مش موجودة فوق.';
+    var usr = 'المشروع: ' + p.name + '\nطلبات موافقة معلقة في المشروع: ' + r.pend + '\nالوكلاء:\n' + r.plain;
+    Groq.chat({ key: cfg.key, model: cfg.model, maxTokens: 320, messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }] })
+      .then(function (res) {
+        var text = stripAsk((res && res.text) || '').trim();
+        if (!text) throw { text: 'مفيش رد من الموديل' };
+        state.briefs = state.briefs || {};
+        state.briefs[p.id] = { text: text, at: Date.now() };
+        save();
+        addEvent('مدير مشروع «' + p.name + '» كتب سطر متابعة');
+        if ($('#bfOut', root)) $('#bfOut', root).innerHTML = esc(text).replace(/\n/g, '<br>');
+        if (btn) { btn.disabled = false; btn.textContent = 'حدّث سطر المتابعة'; }
+        toast('سطر المتابعة اتكتب');
+      })
+      .catch(function (e2) {
+        fail((e2 && e2.text) || 'مش قادر أكتب سطر المتابعة.');
+        if (btn) { btn.disabled = false; btn.textContent = 'اكتب سطر المتابعة'; }
+        if (out) out.textContent = 'مفيش سطر متابعة لسه.';
+      });
+  }
+
   /* ---------------- owner desk summary ---------------- */
   function ownerSummaryHtml() {
     var rows = state.projects.map(function (p, i) {
@@ -1073,7 +1192,9 @@
         '<div class="ow-ptop"><span class="dot ' + st.css + '"></span><strong>' + esc(p.name) + '</strong>' +
           '<span class="ow-pst" style="color:' + st.hex + '">' + st.label + '</span>' +
           '<span class="ow-room">' + roomNo(i) + '</span></div>' +
-        '<div class="ow-line"><span class="ow-k">المدير</span><span>' + (mgr ? esc(mgr.name) + ' · ' + esc((STATUS[mgr.status] || STATUS.active).label) : '—') + '</span></div>' +
+        '<div class="ow-line"><span class="ow-k">مدير المتابعة</span><span>' + (mgr ? esc(mgr.name) + ' · ' + esc((STATUS[mgr.status] || STATUS.active).label) : '—') +
+          (mgr ? '<button class="btn btn-mini ow-briefbtn" data-owbrief="' + esc(p.id) + '">بريف</button>' : '') + '</span></div>' +
+        (state.briefs && state.briefs[p.id] ? '<div class="ow-line ow-briefline"><span class="ow-k">سطر المتابعة</span><span>' + esc((state.briefs[p.id].text || '').split('\n')[0]) + '</span></div>' : '') +
         (kids.length ? '<div class="ow-line"><span class="ow-k">الوكلاء</span><span>' +
           kids.map(function (a) { return esc(a.name) + ' (' + esc((STATUS[a.status] || STATUS.active).label) + ')'; }).join('، ') + '</span></div>' : '') +
         '<div class="ow-line"><span class="ow-k">مهام مفتوحة</span><span>' +
@@ -1115,6 +1236,12 @@
       $('#owMeets', root).addEventListener('click', openMeetings);
       var pb = $('#owPendOpen', root);
       if (pb) pb.addEventListener('click', function () { closeModal(); openApproval(null); });
+      root.addEventListener('click', function (ev) {
+        var b = ev.target.closest('[data-owbrief]');
+        if (!b) return;
+        var pr = state.projects.filter(function (x) { return x.id === b.getAttribute('data-owbrief'); })[0];
+        if (pr) openBrief(pr);
+      });
     });
   }
 
@@ -1999,6 +2126,13 @@
     if (bo) bo.addEventListener('click', openOwner);
     var bm = $('#btnMeets');
     if (bm) bm.addEventListener('click', openMeetings);
+    document.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-brief]') : null;
+      if (!b) return;
+      ev.preventDefault(); ev.stopPropagation();
+      var f = findAgent(b.getAttribute('data-brief'));
+      if (f) openBrief(f.p);
+    }, true);
     setInterval(tickMeetings, 20000);
     setTimeout(tickMeetings, 1200);
     renderMeetBadge();
@@ -2166,7 +2300,7 @@
       }
     }
     renderAll();
-    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload, sceneFallback: showSceneFallback, checkScene: checkScene, adoptCloudKey: adoptCloudKey, openSettings: openSettings, openOwner: openOwner, openMeetings: openMeetings, tickMeetings: tickMeetings, startMeeting: startMeeting, openMinutes: openMinutes };
+    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload, sceneFallback: showSceneFallback, checkScene: checkScene, adoptCloudKey: adoptCloudKey, openSettings: openSettings, openOwner: openOwner, openMeetings: openMeetings, tickMeetings: tickMeetings, startMeeting: startMeeting, openMinutes: openMinutes, openBrief: openBrief, briefRoster: briefRoster, ensureManagers: ensureManagers };
     window.__office.state = state;
     setInterval(function () { renderEvents(); }, 60000);
   }
