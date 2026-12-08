@@ -75,6 +75,9 @@
       max_tokens: opts.maxTokens || 1400
     };
     if (opts.json) body.response_format = { type: 'json_object' };
+    // gpt-oss models spend output tokens on reasoning first: keep that small so the
+    // answer is not cut off with an empty content field.
+    if (/^openai\/gpt-oss/.test(model)) body.reasoning_effort = opts.effort || 'low';
 
     async function call(payload) {
       var r;
@@ -128,6 +131,7 @@
       max_tokens: opts.maxTokens || 800,
       stream: true
     };
+    if (/^openai\/gpt-oss/.test(model)) body.reasoning_effort = opts.effort || 'low';
     var r;
     try {
       r = await fetch(BASE + '/chat/completions', {
@@ -159,7 +163,7 @@
     }
     var reader = r.body.getReader();
     var dec = new TextDecoder();
-    var buf = '', full = '';
+    var buf = '', full = '', reasoning = 0, finish = '';
     while (true) {
       var chunk = await reader.read();
       if (chunk.done) break;
@@ -173,13 +177,16 @@
         if (payload === '[DONE]') continue;
         try {
           var jj = JSON.parse(payload);
-          var d = jj.choices && jj.choices[0] && jj.choices[0].delta;
+          var ch = jj.choices && jj.choices[0];
+          var d = ch && ch.delta;
+          if (ch && ch.finish_reason) finish = ch.finish_reason;
+          if (d && d.reasoning) reasoning += String(d.reasoning).length;
           var c = d && d.content;
           if (c) { full += c; if (opts.onDelta) opts.onDelta(c); }
         } catch (e) { /* partial line */ }
       }
     }
-    return { text: full, model: model };
+    return { text: full, finish: finish, reasoningChars: reasoning, model: model };
   }
 
   window.Groq = {
