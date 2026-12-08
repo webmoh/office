@@ -25,6 +25,37 @@
   var BUILD = 'v0.2.4 · 2026-12-08';
   var memOnly = false, rtTimer = null;
   var linkDraft = [];
+  /* agent kinds: the picker label, the one-line hint under it, and the instruction
+     line that reaches the model. A kind never changes what an agent may read —
+     that stays with the links. */
+  var KINDS = {
+    view: {
+      label: 'عرض ومتابعة وشات (مجاني)',
+      hint: 'بيشوف حالة المكتب ويتكلم في الشات بس — من غير قراءة ملفات ولا أنظمة.',
+      prompt: 'نوعك: عرض ومتابعة وشات — ردك من بريفك وبيانات المكتب اللي فوق بس، من غير قراءة ملفات ولا أنظمة خارجية.'
+    },
+    files: {
+      label: 'تحليل ملفات',
+      hint: 'بيقرا ملفات CSV/XLSX المسموح له بيها، يلخص الأرقام، ويطلع أهم الملاحظات والأرقام الشاذة.',
+      prompt: 'نوعك: تحليل ملفات — ركّز على الأرقام: الإجماليات والفروق، وسمّي أهم 3 ملاحظات أو أرقام شاذة في نقاط قصيرة. لو مفيش ملف في الطلب، قول إنك محتاج ملف CSV/XLSX.'
+    },
+    alerts: {
+      label: 'تنبيهات',
+      hint: 'بيراقب اللي مسموح له بيه وبيبلغ باختصار عن اللي محتاج انتباه بس.',
+      prompt: 'نوعك: تنبيهات — ممنوع التقارير الطويلة. اكتب تنبيه واحد قصير (سطرين بالكتير) يبدأ بـ «تنبيه:» عن اللي محتاج انتباه فعلًا. لو مفيش حاجة تستاهل، اكتب «مفيش جديد محتاج انتباه».'
+    },
+    assistant: {
+      label: 'مساعد محادثة',
+      hint: 'بيجاوب على أسئلتك من بيانات المكتب، ردود قصيرة ومباشرة.',
+      prompt: 'نوعك: مساعد محادثة — جاوب على السؤال مباشرة من بيانات المكتب في أقصر رد مفيد، سطرين بالكتير، من غير مقدمات ولا تفاصيل زيادة.'
+    },
+    expenses: {
+      label: 'مراجعة مصاريف (تنفيذ فعلي · Groq)',
+      hint: 'بيقرا ملف مصاريف CSV/XLSX، يبعت ملخص رقمي لـ Groq، ويرجع بند بالبند.',
+      prompt: 'نوعك: مراجعة مصاريف — راجع الأرقام بند بند، وعلّم أي بند مش متأكد منه بدل ما تخمّنه.'
+    }
+  };
+  var KIND_PICK = ['view', 'files', 'alerts', 'assistant'];
   var sceneMounted = false;
   function isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
 
@@ -120,7 +151,7 @@
           specialism: a.specialism || a.role || '',
           tracks: a.tracks || '',
           touch: Array.isArray(a.touch) ? a.touch : [],
-          kind: a.kind === 'expenses' ? 'expenses' : 'view',
+          kind: a.kind === 'expenses' ? 'expenses' : (KINDS[a.kind] ? a.kind : 'view'),
           status: STATUS[a.status] ? a.status : (STATUS[x.status] ? x.status : 'active'),
           parentId: a.parentId || null,
           sup: !!a.sup,
@@ -355,7 +386,17 @@
     });
     return best;
   }
-  function isExpenses(a) { return !!(a && a.kind === 'expenses'); }
+  function isExpenses(a) { return !!(a && (a.kind === 'expenses' || a.kind === 'files')); }
+
+  function kindOf(a) { var k = a && a.kind; return KINDS[k] ? k : 'view'; }
+  function kindOptions(sel) {
+    var k = KINDS[sel] ? sel : 'view';
+    var list = KIND_PICK.slice();
+    if (list.indexOf(k) === -1) list.push(k);   // keep a legacy kind selectable for that agent
+    return list.map(function (x) {
+      return '<option value="' + x + '"' + (x === k ? ' selected' : '') + '>' + esc(KINDS[x].label) + '</option>';
+    }).join('');
+  }
   function activityOf(a) {
     var open = (a && a.tasks ? a.tasks : []).filter(function (t) { return !t.done; });
     return open.length ? 'working' : 'idle';
@@ -605,10 +646,20 @@
     document.removeEventListener('keydown', escClose);
   }
 
-  function touchChips(touch) {
-    return '<div class="chips">' + (touch || []).map(function (t) {
-      return '<span class="chip chip-lock">' + esc(t) + '</span>';
-    }).join('') + '</div>';
+  /* «مسموح يلمس» is display only: it lists the links this agent actually reads,
+     using the same rule as agentAllowsLink. Nothing here changes permissions. */
+  function touchNames(a) {
+    return links().filter(function (l) { return agentAllowsLink(a, l); }).map(function (l) {
+      return String(l.name || 'بدون اسم');
+    });
+  }
+  function touchChips(a, hint) {
+    var names = touchNames(a);
+    if (!names.length) return '<p class="hintline">مفيش وصلات — ضيفها من الإعدادات ← الوصلات</p>';
+    return '<div class="chips">' + names.map(function (n) {
+      return '<span class="chip">' + esc(n) + '</span>';
+    }).join('') + '</div>' +
+      '<span class="hintline">' + esc(hint || 'ده عرض للوصلات اللي الوكيل بيقرا منها فعلًا — التفعيل من «الوصلات المسموح له بيها» فوق.') + '</span>';
   }
 
 
@@ -669,15 +720,11 @@
           '<input id="apRole" type="text" value="' + esc(pf.role || '') + '" placeholder="مدير المشروع أو متخصص"/>' +
         '</div>' +
         '<div class="field"><label for="apKind">نوع الوكيل</label>' +
-          '<select id="apKind">' +
-            '<option value="view"' + (pf.kind === 'expenses' ? '' : ' selected') + '>عرض ومتابعة وشات (مجاني)</option>' +
-            '<option value="expenses"' + (pf.kind === 'expenses' ? ' selected' : '') + '>مراجعة مصاريف (تنفيذ فعلي · Groq)</option>' +
-          '</select>' +
-          '<span class="hintline">وكيل المصاريف بيقرا ملف CSV/XLSX على جهازك، وبيبعت ملخص رقمي لـ Groq بمفتاحك.</span></div>' +
+          '<select id="apKind">' + kindOptions(pf.kind) + '</select>' +
+          '<span class="hintline" id="apKindHint">' + esc(KINDS[pf.kind && KINDS[pf.kind] ? pf.kind : 'view'].hint) + '</span></div>' +
         '<div class="field"><label for="apTracks">بيغطي إيه بالظبط</label>' +
           '<textarea id="apTracks" placeholder="المهام والحاجات اللي الوكيل مسؤول عنها">' + esc(pf.tracks || '') + '</textarea></div>' +
-        '<div class="field"><label>مسموح يلمس (قراءة فقط)</label>' + touchChips(pf.touch && pf.touch.length ? pf.touch : ['تقارير المشروع', 'ملفات المكتب', 'حالة المهام']) +
-          '<span class="hintline">في النسخة المجانية ده عرض وشات بس — مفيش تعديل على أي نظام.</span></div>' +
+        '<div class="field"><label>مسموح يلمس (قراءة فقط)</label>' + touchChips(null, 'الوصلات اللي الوكيل ده هياخد بياناتها — الإيميلات مفعّلة افتراضيًا، وأي وصلة تانية تتفعّل له من شيت الوكيل بعد الإنشاء. في النسخة المجانية ده عرض وشات بس — مفيش تعديل على أي نظام.') + '</div>' +
         '<div class="callout" id="apSummary"></div>' +
         '<div class="cost-line"><span aria-hidden="true">●</span><span><strong>مجاني</strong> · بيشتغل على جهاز المكتب · الشات والتنفيذ بمفتاحك لو حبيت</span></div>' +
       '</div>' +
@@ -706,10 +753,15 @@
         var where = !cur ? 'لسه محتاج غرفة' : (par ? 'تحت «' + par.name + '»' : 'تحت مدير المشروع');
         summary.innerHTML = '<span class="co-icon" aria-hidden="true">✓</span><span><strong>' + esc(name) + '</strong>' +
           (spec ? ' · ' + esc(spec) : '') + '<br>هيغطي: ' + esc(tracks) +
-          '<br>هيلمس: ' + esc('تقارير المشروع، ملفات المكتب، حالة المهام') +
+          '<br>هيلمس: ' + esc((function () { var n = touchNames(null); return n.length ? n.join('، ') : 'مفيش وصلات لسه'; })()) +
           '<br>مكانه: ' + esc(where) + '</span>';
       }
       if (sel) sel.addEventListener('change', refresh);
+      var kindBox = $('#apKind', root), kindHint = $('#apKindHint', root);
+      if (kindBox && kindHint) kindBox.addEventListener('change', function () {
+        var k = KINDS[kindBox.value] ? kindBox.value : 'view';
+        kindHint.textContent = KINDS[k].hint;
+      });
       if (parentSel) parentSel.addEventListener('change', refresh);
       ['#apAgent', '#apSpec', '#apTracks'].forEach(function (q) {
         $(q, root).addEventListener('input', refresh);
@@ -767,7 +819,8 @@
     var spec = $('#apSpec', root).value.trim();
     var role = $('#apRole', root).value.trim();
     var tracks = $('#apTracks', root).value.trim();
-    var kind = $('#apKind', root) && $('#apKind', root).value === 'expenses' ? 'expenses' : 'view';
+    var kindSel = $('#apKind', root) ? $('#apKind', root).value : 'view';
+    var kind = KINDS[kindSel] ? kindSel : 'view';
     var parentId = $('#apParent', root) && $('#apParent', root).value ? $('#apParent', root).value : null;
 
     if (!target) { toast('اعمل غرفة الأول من «+ مشروع جديد»'); return; }
@@ -909,6 +962,7 @@
         '<p>' + esc(p.name) + ' · ' + esc(a.specialism || a.role || '') + '</p></div>' +
       '<div class="modal-body">' +
         '<div class="sh-row"><span class="sh-label">الدور</span><span class="sh-val">' + esc(a.role || '—') + '</span></div>' +
+        '<div class="sh-row"><span class="sh-label">النوع</span><span class="sh-val">' + esc(KINDS[kindOf(a)].label) + '</span></div>' +
         '<div class="sh-row"><span class="sh-label">تحت</span><span class="sh-val">' + esc(par ? par.name : 'مدير المشروع — فوق الكل') + '</span></div>' +
         (kids.length ? '<div class="sh-row"><span class="sh-label">تحته</span><span class="sh-val">' + esc(kids.map(function (k) { return k.name; }).join('، ')) + '</span></div>' : '') +
         '<div class="sh-row"><span class="sh-label">الحالة</span>' +
@@ -942,7 +996,7 @@
           '<span class="hintline">«افتراضي» = لون المشروع. اختيار لون بيدي الوكيل لون ثابت مهما كان المشروع.</span></div>' +
         '<p class="ask-line" id="agAskLine" hidden></p>' +
         (a.tracks ? '<p class="sh-note">' + esc(a.tracks) + '</p>' : '') +
-        '<div class="field"><label>مسموح يلمس</label>' + touchChips(a.touch) + '</div>' +
+        '<div class="field"><label>مسموح يلمس</label>' + touchChips(a) + '</div>' +
         '<div class="field"><label>مهامه</label>' +
           '<div class="tasks" id="agTasks">' + tasks + '</div>' +
           '<div class="task-add"><input id="agTaskNew" type="text" placeholder="مهمة جديدة للوكيل"/>' +
@@ -2077,6 +2131,7 @@
         ? 'زمايلك في نفس المشروع: ' + others.map(function (x) { return x.name + ' (' + (x.specialism || x.role) + ')'; }).join('، ') + '.'
         : 'مفيش زمايل تانيين في المشروع.',
       a.tracks ? ('بتغطي: ' + a.tracks + '.') : '',
+      KINDS[kindOf(a)].prompt,
       (a.touch && a.touch.length) ? ('مسموح تقرا: ' + a.touch.join('، ') + '.') : '',
       agentData(p, a),
       'قواعد الرد:',
