@@ -6,14 +6,16 @@
   var KEY_STORE = 'msb-groq-v1';
   var DEFAULT_MODEL = 'openai/gpt-oss-20b';
 
+  var sessionKey = '';
   function readCfg() {
     try {
       var raw = localStorage.getItem(KEY_STORE);
-      if (!raw) return { key: '', model: DEFAULT_MODEL };
+      if (!raw) return { key: sessionKey || '', model: DEFAULT_MODEL };
       var o = JSON.parse(raw);
-      return { key: o.key || '', model: o.model || DEFAULT_MODEL };
-    } catch (e) { return { key: '', model: DEFAULT_MODEL }; }
+      return { key: sessionKey || o.key || '', model: o.model || DEFAULT_MODEL };
+    } catch (e) { return { key: sessionKey || '', model: DEFAULT_MODEL }; }
   }
+  function setSession(k) { sessionKey = k || ''; }
   function writeCfg(cfg) {
     try { localStorage.setItem(KEY_STORE, JSON.stringify({ key: cfg.key || '', model: cfg.model || DEFAULT_MODEL })); }
     catch (e) { /* storage blocked */ }
@@ -183,6 +185,7 @@
   window.Groq = {
     DEFAULT_MODEL: DEFAULT_MODEL,
     cfg: readCfg,
+    setSession: setSession,
     save: writeCfg,
     clear: clearCfg,
     listModels: listModels,
