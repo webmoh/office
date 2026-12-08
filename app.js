@@ -1827,6 +1827,7 @@
       '- متألفش أرقام. أي رقم تقوله لازم يكون من البيانات اللي فوق أو من رسالة كتبها هو في الشات. لو الرقم مش موجود فيهم، اطلبه منه.',
       '- لو مش عارف، قول مش عارف.',
       '- متدعيش إنك عدلت أو راجعت أي نظام خارج الشات.',
+      '- ممنوع استخدام أي أدوات أو function calling: مفيش أدوات متاحة. ردك نص عادي بس.',
       (function () {
         var others = allAgents().filter(function (x) { return x.a.id !== a.id; });
         if (!others.length) return '';
@@ -1834,7 +1835,8 @@
           others.map(function (x) {
             return '- ' + x.a.name + ' (' + (x.a.specialism || x.a.role || 'وكيل') + ') — مشروع «' + x.p.name + '» — id: ' + x.a.id;
           }).join('\n') +
-          '\nلو محتاج معلومة أو شغل من واحد منهم، اكتب في آخر ردك سطر واحد بالشكل ده بالظبط: [[ASK:id|سؤالك له]]' +
+          '\nلو محتاج معلومة أو شغل من واحد منهم، اكتب في آخر ردك سطر واحد يبدأ بـ «سؤال لوكيل» وبعده رقم الوكيل ثم نقطتين ثم سؤالك.' +
+          '\nمثال: سؤال لوكيل a3: كام فاتورة متأخرة عندنا؟' +
           '\nالسطر ده مش بيوصل للمستخدم، والمستخدم هيشوف سؤالك وإجابته. استخدمه مرة واحدة بس، وبس لو فعلاً محتاج.' +
           '\nمتعملش السطر ده لو تقدر ترد من اللي عندك.';
       })()
@@ -1897,8 +1899,21 @@
 
   /* ---------------- inter-agent requests (one hop, max 2 per turn) ---------------- */
   var ASK_RE = /\[\[ASK:([^|\]]+)\|([^\]]*)\]\]/;
+  var ASK2_RE = /(?:^|\n)\s*سؤال لوكيل\s*[:：]?\s*([A-Za-z0-9_-]+)\s*[:：]\s*([^\n]*)/;
+  var ASK2_G = /\n?\s*سؤال لوكيل\s*[:：]?\s*[A-Za-z0-9_-]+\s*[:：][^\n]*/g;
+  function parseAsk(t) {
+    var txt = String(t || '');
+    var m = ASK_RE.exec(txt);
+    if (m) return { id: String(m[1] || '').trim(), q: String(m[2] || '').trim(), clean: txt.replace(ASK_RE, '').replace(/\s+$/, '') };
+    var m2 = ASK2_RE.exec(txt);
+    if (m2) return { id: String(m2[1] || '').trim(), q: String(m2[2] || '').trim(), clean: txt.replace(ASK2_G, '').replace(/\s+$/, '') };
+    return null;
+  }
   function stripAsk(t) {
-    return String(t || '').replace(/\[\[ASK:[^\]]*\]\]/g, '').replace(/\[\[ASK:[\s\S]*$/, '').replace(/\s+$/, '');
+    return String(t || '')
+      .replace(/\[\[ASK:[^\]]*\]\]/g, '').replace(/\[\[ASK:[\s\S]*$/, '')
+      .replace(ASK2_G, '')
+      .replace(/\s+$/, '');
   }
   function allAgents() {
     var out = [];
@@ -1986,7 +2001,7 @@
       messages: [{ role: 'system', content: sys }, { role: 'user', content: 'سؤال من ' + f.a.name + ': ' + q }]
     }).then(function (res) {
       clearTimeout(askTo);
-      var ans = ((res && res.text) || '').replace(ASK_RE, '').trim();
+      var ans = stripAsk((res && res.text) || '').trim();
       if (!ans) throw { code: 'empty', text: emptyText(res) };
       askMsg.answer = ans; gotMsg.answer = ans;
       save();
@@ -2178,10 +2193,10 @@
       return proceed(answer);
 
       function proceed(answer) {
-      var m = ASK_RE.exec(answer);
-      var target = m ? findAgent(String(m[1] || '').trim()) : null;
-      var q = m ? String(m[2] || '').trim() : '';
-      var clean = answer.replace(ASK_RE, '').replace(/\s+$/, '');
+      var ask = parseAsk(answer);
+      var target = ask ? findAgent(ask.id) : null;
+      var q = ask ? ask.q : '';
+      var clean = ask ? ask.clean : answer.replace(/\s+$/, '');
       if (!target || !q || target.a.id === f.a.id || chatUI.asks >= 2) {
         if (stream.parentNode) stream.parentNode.removeChild(stream);
         chatUI.busy = false; chatUI.abort = null; syncChatUi();
