@@ -102,6 +102,7 @@
   }
   function normalize(p) {
     p.v = 2;
+    p.keyEnc = (p.keyEnc && p.keyEnc.ct && p.keyEnc.salt && p.keyEnc.iv) ? p.keyEnc : null;
     p.officeName = p.officeName || 'Mohamed Saied Businesses';
     p.projects = (p.projects || []).map(function (x, i) {
       var raw = Array.isArray(x.agents) ? x.agents : (x.agent ? [x.agent] : []);
@@ -171,6 +172,7 @@
       officeName: state.officeName,
       savedAt: state.savedAt || Date.now(),
       pending: state.pending || null,
+      keyEnc: state.keyEnc || null,
       events: (state.events || []).slice(0, 40).map(function (e) { return { ts: e.ts, text: e.text }; }),
       projects: state.projects.map(function (p) {
         return {
@@ -481,6 +483,7 @@
       };
     });
     rooms.push({ id: 'empty-0', empty: true }, { id: 'empty-1', empty: true });
+    rooms.push({ id: '__owner', owner: true }, { id: '__hall', hall: true });
     OfficeScene.setRooms(rooms);
     syncActivity();
     OfficeScene.setSelected(ui.selected);
@@ -972,6 +975,7 @@
       rows.push('<p class="hintline">مكتبة المشهد مش محمّلة خالص (OfficeScene = null) — يعني ملف scene.js أو three.js مش وصل للمتصفح.</p>');
     } else {
       row('نسخة التطبيق', BUILD);
+      row('مفتاح Groq', (window.Groq && Groq.cfg().key ? 'موجود' : 'مش موجود') + (state.keyEnc ? ' · نسخة مشفرة في السحابة' : ' · مفيش نسخة سحابية'));
       row('المشهد اتبني', d.mounted ? 'أيوه' : 'لأ — ' + (d.mountError || '—'));
       row('WebGL 2', d.probe.webgl2 ? 'متاح' : 'مش متاح');
       row('WebGL 1', d.probe.webgl1 ? 'متاح' : 'مش متاح');
@@ -1006,6 +1010,301 @@
       });
   }
 
+  function keyCloudState() {
+    var hasLocal = !!(window.Groq && Groq.cfg().key);
+    var cloud = !!(state.keyEnc && window.KeyVault && KeyVault.has(state.keyEnc));
+    var secret = !!(window.Sync && Sync.hasSecret());
+    if (cloud) {
+      return {
+        cloud: true, secret: secret,
+        text: hasLocal ? 'المفتاح محفوظ على الجهازين (مشفر)' : 'المفتاح مشفّر في السحابة — بيتفك على الجهاز ده برمز المزامنة'
+      };
+    }
+    return { cloud: false, secret: secret, text: hasLocal ? 'المفتاح محفوظ على الجهاز ده فقط' : 'مفيش مفتاح محفوظ' };
+  }
+
+  function keyCloudHtml() {
+    var st = keyCloudState();
+    return '<div class="kcloud' + (st.cloud ? ' is-cloud' : '') + '"><span class="kcloud-dot"></span><span>' + esc(st.text) + '</span></div>' +
+      (st.cloud ? '<button class="btn btn-mini" id="stKeyCloudClear" type="button">امسح نسخة السحابة</button>' : '') +
+      '<span class="hintline">' + (st.secret
+        ? 'النسخة المشفرة بتترفع مع بيانات المكتب. أي حد عنده رمز المزامنة يقدر يفكها ويستخدم المفتاح.'
+        : 'ضيف رمز المزامنة تحت لو عايز المفتاح يوصلك على جهاز تاني (بيتخزن مشفر).') + '</span>';
+  }
+
+  function syncKeyToCloud(key) {
+    if (!window.KeyVault) return Promise.resolve();
+    var secret = (window.Sync && Sync.hasSecret() && Sync.getSecret) ? Sync.getSecret() : '';
+    if (!key || !secret) {
+      if (state.keyEnc) { state.keyEnc = null; save(); }
+      return Promise.resolve();
+    }
+    return KeyVault.encrypt(key, secret).then(function (blob) {
+      state.keyEnc = blob;
+      save();
+      if (window.Sync && Sync.hasSecret()) Sync.flush(syncPayload()).catch(function () {});
+    }).catch(function (err) {
+      toast((err && err.text) || 'مش قادر أشفر المفتاح، فمش هيتزامن.');
+    });
+  }
+
+  function adoptCloudKey() {
+    if (!window.KeyVault || !window.Groq) return Promise.resolve(false);
+    if (Groq.cfg().key) return Promise.resolve(false);
+    if (!state.keyEnc || !KeyVault.has(state.keyEnc)) return Promise.resolve(false);
+    if (!window.Sync || !Sync.hasSecret() || !Sync.getSecret) return Promise.resolve(false);
+    return KeyVault.decrypt(state.keyEnc, Sync.getSecret()).then(function (key) {
+      Groq.setSession(key);
+      renderSync();
+      return true;
+    }).catch(function (err) {
+      toast((err && err.text) || 'مش قادر أفك تشفير المفتاح.');
+      return false;
+    });
+  }
+
+  /* ---------------- owner desk summary ---------------- */
+  function ownerSummaryHtml() {
+    var rows = state.projects.map(function (p, i) {
+      var mgr = managerOf(p);
+      var kids = agentsOf(p).filter(function (a) { return a !== mgr; });
+      var st = STATUS[statusOf(p)] || STATUS.active;
+      return '<div class="ow-proj">' +
+        '<div class="ow-ptop"><span class="dot ' + st.css + '"></span><strong>' + esc(p.name) + '</strong>' +
+          '<span class="ow-pst" style="color:' + st.hex + '">' + st.label + '</span>' +
+          '<span class="ow-room">' + roomNo(i) + '</span></div>' +
+        '<div class="ow-line"><span class="ow-k">المدير</span><span>' + (mgr ? esc(mgr.name) + ' · ' + esc((STATUS[mgr.status] || STATUS.active).label) : '—') + '</span></div>' +
+        (kids.length ? '<div class="ow-line"><span class="ow-k">الوكلاء</span><span>' +
+          kids.map(function (a) { return esc(a.name) + ' (' + esc((STATUS[a.status] || STATUS.active).label) + ')'; }).join('، ') + '</span></div>' : '') +
+        '<div class="ow-line"><span class="ow-k">مهام مفتوحة</span><span>' +
+          agentsOf(p).reduce(function (n, a) { return n + (a.tasks || []).filter(function (t) { return !t.done; }).length; }, 0) + '</span></div>' +
+      '</div>';
+    }).join('');
+    var evs = (state.events || []).slice(0, 5).map(function (e) {
+      return '<div class="ow-ev"><span>' + esc(e.text) + '</span><time>' + esc(hhmm(e.ts)) + '</time></div>';
+    }).join('') || '<p class="hintline">مفيش أحداث لسه.</p>';
+    var pend = state.pending ? '<div class="ow-pend"><strong>' + esc(state.pending.agentName) + '</strong> · ' + esc(state.pending.projectName) +
+      '<button class="btn btn-mini btn-primary" id="owPendOpen">راجع الطلب</button></div>' : '<p class="hintline">مفيش طلبات موافقة معلّقة.</p>';
+    var runs = [];
+    state.projects.forEach(function (p) {
+      agentsOf(p).forEach(function (a) {
+        (a.results || []).forEach(function (r) { runs.push({ p: p.name, a: a.name, r: r }); });
+      });
+    });
+    runs.sort(function (x, y) { return (y.r.at || 0) - (x.r.at || 0); });
+    var last = runs.slice(0, 4).map(function (x) {
+      return '<div class="ow-ev"><span>' + esc(x.a) + ' · ' + esc(x.r.title || 'نتيجة') + '</span><time>' + esc(hhmm(x.r.at)) + '</time></div>';
+    }).join('') || '<p class="hintline">مفيش نتايج محفوظة.</p>';
+    var mts = meetings().filter(function (m) { return m.status === 'scheduled' || m.status === 'due'; });
+    var nextMeet = mts.length ? '<div class="ow-ev"><span>' + esc(mts[0].topic) + '</span><time>' + esc(fmtWhen(mts[0].at)) + '</time></div>' : '<p class="hintline">مفيش اجتماعات جاية.</p>';
+    return '<div class="modal-head"><h2>مكتب المالك</h2><p>ملخص المكتب دلوقتي · ' + esc(state.officeName) + '</p></div>' +
+      '<div class="modal-body ow">' +
+        '<div class="ow-sec"><h3>المشاريع (' + state.projects.length + ')</h3>' + rows + '</div>' +
+        '<div class="ow-sec"><h3>طلبات موافقة معلّقة</h3>' + pend + '</div>' +
+        '<div class="ow-sec"><h3>آخر الأحداث</h3>' + evs + '</div>' +
+        '<div class="ow-sec"><h3>آخر النتايج</h3>' + last + '</div>' +
+        '<div class="ow-sec"><h3>الاجتماع الجاي</h3>' + nextMeet + '</div>' +
+      '</div>' +
+      '<div class="modal-foot"><button class="btn btn-primary" id="owClose">تمام</button>' +
+        '<button class="btn" id="owMeets">قاعة الاجتماعات</button></div>';
+  }
+
+  function openOwner() {
+    openModal(ownerSummaryHtml(), function (root) {
+      $('#owClose', root).addEventListener('click', closeModal);
+      $('#owMeets', root).addEventListener('click', openMeetings);
+      var pb = $('#owPendOpen', root);
+      if (pb) pb.addEventListener('click', function () { closeModal(); openApproval(null); });
+    });
+  }
+
+  /* ---------------- meeting hall ---------------- */
+  var MEET_ST = {
+    scheduled: { label: 'مجدول', hex: '#59a8f5' },
+    due: { label: 'مستحق', hex: '#f2b544' },
+    running: { label: 'شغال دلوقتي', hex: '#2fd3b2' },
+    done: { label: 'خلص', hex: '#43d97f' },
+    canceled: { label: 'ملغي', hex: '#8a97ae' }
+  };
+  function meetings() { state.meetings = state.meetings || []; return state.meetings; }
+  function fmtWhen(ts) {
+    var d = new Date(ts);
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + ' · ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  }
+  function meetingById(id) { return meetings().filter(function (m) { return m.id === id; })[0] || null; }
+
+  function openMeetings() {
+    var list = meetings().slice().sort(function (a, b) { return b.at - a.at; });
+    var rows = list.map(function (m) {
+      var st = MEET_ST[m.status] || MEET_ST.scheduled;
+      return '<div class="meet-row">' +
+        '<div class="meet-main"><span class="meet-st" style="color:' + st.hex + '">' + st.label + '</span>' +
+          '<span class="meet-topic">' + esc(m.topic) + '</span>' +
+          '<span class="meet-when">' + esc(fmtWhen(m.at)) + ' · ' + m.ids.length + ' حاضر</span></div>' +
+        '<div class="meet-acts">' +
+          ((m.status === 'scheduled' || m.status === 'due') ? '<button class="btn btn-mini" data-mcancel="' + esc(m.id) + '">إلغاء</button>' : '') +
+          (m.status === 'due' ? '<button class="btn btn-mini btn-primary" data-mstart="' + esc(m.id) + '">ابدأ دلوقتي</button>' : '') +
+          (m.status === 'done' ? '<button class="btn btn-mini" data-mopen="' + esc(m.id) + '">افتح المحضر</button>' : '') +
+        '</div></div>';
+    }).join('') || '<p class="hintline">مفيش اجتماعات. اعمل اجتماع واختار لحد 15 وكيل من أي مشروع.</p>';
+    openModal('<div class="modal-head"><h2>قاعة الاجتماعات</h2><p>لحد 15 وكيل من أي مشروع · كل واحد يدّي مساهمة، وبعدها محضر</p></div>' +
+      '<div class="modal-body"><div class="meet-list" id="meetList">' + rows + '</div></div>' +
+      '<div class="modal-foot"><button class="btn btn-primary" id="meetNew">+ اجتماع جديد</button>' +
+        '<button class="btn" id="meetClose">إغلاق</button></div>',
+      function (root) {
+        $('#meetClose', root).addEventListener('click', closeModal);
+        $('#meetNew', root).addEventListener('click', openNewMeeting);
+        root.addEventListener('click', function (ev) {
+          var c = ev.target.closest('[data-mcancel]');
+          if (c) { var m = meetingById(c.getAttribute('data-mcancel')); if (m && (m.status === 'scheduled' || m.status === 'due')) { m.status = 'canceled'; save(); renderMeetBadge(); openMeetings(); toast('اتلغى الاجتماع'); } return; }
+          var s2 = ev.target.closest('[data-mstart]');
+          if (s2) { var m2 = meetingById(s2.getAttribute('data-mstart')); if (m2) { closeModal(); startMeeting(m2); } return; }
+          var o2 = ev.target.closest('[data-mopen]');
+          if (o2) { var m3 = meetingById(o2.getAttribute('data-mopen')); if (m3) openMinutes(m3); return; }
+        });
+      });
+  }
+
+  function openNewMeeting() {
+    var all = allAgents();
+    var opts = all.map(function (x) {
+      return '<label class="mpick"><input type="checkbox" value="' + esc(x.a.id) + '"/>' +
+        '<span class="mpick-n">' + esc(x.a.name) + '</span>' +
+        '<span class="mpick-p">' + esc(x.p.name) + '</span>' +
+        (!x.a.parentId ? '<span class="arow-mgr">مدير</span>' : '') + '</label>';
+    }).join('');
+    var d = new Date(Date.now() + 5 * 60000);
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    var val = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + 'T' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+    openModal('<div class="modal-head"><h2>اجتماع جديد</h2><p>لحد 15 وكيل من أي مشروع · مساهمة واحدة لكل واحد + محضر</p></div>' +
+      '<div class="modal-body">' +
+        '<div class="field"><label for="mtTopic">الموضوع</label><input id="mtTopic" type="text" placeholder="مثال: متأخرات التحصيل الشهر ده"/></div>' +
+        '<div class="field"><label for="mtAt">الميعاد</label><input id="mtAt" type="datetime-local" value="' + val + '"/>' +
+          '<span class="hintline">لو التطبيق مقفول في الميعاد، الاجتماع يتحوّل «مستحق» ويبدأ أول ما تفتحه.</span></div>' +
+        '<div class="field"><label>الحاضرين <span class="mpick-count" id="mtCount">0/15</span></label><div class="mpick-list" id="mtList">' + opts + '</div></div>' +
+        '<div class="test-out" id="mtOut" hidden></div>' +
+      '</div>' +
+      '<div class="modal-foot"><button class="btn btn-primary" id="mtSave">جدول الاجتماع</button>' +
+        '<button class="btn" id="mtCancel">إلغاء</button></div>',
+      function (root) {
+        $('#mtCancel', root).addEventListener('click', function () { openMeetings(); });
+        var list = $('#mtList', root);
+        list.addEventListener('change', function () {
+          var picked = Array.prototype.filter.call(list.querySelectorAll('input:checked'), function (x) { return x; });
+          if (picked.length > 15) { picked[picked.length - 1].checked = false; picked.pop(); }
+          $('#mtCount', root).textContent = picked.length + '/15';
+        });
+        $('#mtSave', root).addEventListener('click', function () {
+          var topic = $('#mtTopic', root).value.trim();
+          var at = $('#mtAt', root).value ? new Date($('#mtAt', root).value).getTime() : 0;
+          var picked = Array.prototype.map.call(list.querySelectorAll('input:checked'), function (x) { return x.value; });
+          var out = $('#mtOut', root);
+          function bad(msg) { out.hidden = false; out.className = 'test-out bad'; out.textContent = msg; }
+          if (!topic) return bad('اكتب موضوع الاجتماع.');
+          if (!at) return bad('اختار ميعاد.');
+          if (!picked.length) return bad('اختار وكيل واحد على الأقل.');
+          if (picked.length > 15) return bad('الحد الأقصى 15 وكيل.');
+          meetings().push({ id: 'mt' + Date.now().toString(36), topic: topic, at: at, ids: picked, status: 'scheduled', createdAt: Date.now(), minutes: [], summary: '' });
+          save(); renderMeetBadge(); closeModal(); openMeetings();
+          toast('اتجدول الاجتماع — الوكلاء هيتحركوا للقاعة في الميعاد');
+          tickMeetings();
+        });
+      });
+  }
+
+  function openMinutes(m) {
+    var st = MEET_ST[m.status] || MEET_ST.scheduled;
+    var who = m.ids.map(function (id) { var f = findAgent(id); return f ? (f.a.name + ' · ' + f.p.name) : id; });
+    var body = (m.minutes || []).map(function (x) {
+      return '<div class="mn-item"><div class="mn-who">' + esc(x.name || '') + (x.project ? ' · ' + esc(x.project) : '') + '</div>' +
+        '<div class="mn-text' + (x.err ? ' is-err' : '') + '">' + esc(x.err || x.text || '—') + '</div></div>';
+    }).join('') || '<p class="hintline">مفيش مساهمات مسجلة.</p>';
+    openModal('<div class="modal-head"><h2>محضر اجتماع</h2><p>' + esc(fmtWhen(m.at)) + ' · ' + esc(st.label) + '</p></div>' +
+      '<div class="modal-body">' +
+        '<div class="field"><label>الموضوع</label><div class="mn-topic">' + esc(m.topic) + '</div></div>' +
+        '<div class="field"><label>الحاضرين</label><div class="mn-who-list">' + who.map(function (w) { return '<span class="mn-chip">' + esc(w) + '</span>'; }).join('') + '</div></div>' +
+        '<div class="field"><label>المساهمات</label>' + body + '</div>' +
+        '<div class="field"><label>الملخص</label><div class="mn-sum">' + (m.summary ? esc(m.summary).replace(/\n/g, '<br>') : (m.err ? esc(m.err) : 'لسه مفيش ملخص.')) + '</div></div>' +
+      '</div>' +
+      '<div class="modal-foot"><button class="btn btn-primary" id="mnClose">تمام</button></div>',
+      function (root) { $('#mnClose', root).addEventListener('click', closeModal); });
+  }
+
+  function renderMeetBadge() {
+    var b = $('#meetBadge');
+    if (!b) return;
+    var n = meetings().filter(function (m) { return m.status === 'scheduled' || m.status === 'due' || m.status === 'running'; }).length;
+    b.hidden = !n;
+    b.textContent = n ? String(n) : '';
+  }
+
+  function tickMeetings() {
+    var list = meetings();
+    var due = list.filter(function (m) { return m.status === 'scheduled' && m.at <= Date.now(); });
+    due.forEach(function (m) {
+      if (!hasKey()) { m.status = 'due'; return; }
+      startMeeting(m);
+    });
+    if (due.length) { save(); renderMeetBadge(); }
+    renderMeetBadge();
+  }
+
+  function startMeeting(m) {
+    if (m.status === 'running') return;
+    var parts = m.ids.map(function (id) { var f = findAgent(id); return f ? { id: id, p: f.p, a: f.a } : null; }).filter(Boolean);
+    if (!parts.length) { m.status = 'canceled'; save(); return; }
+    if (!hasKey()) { m.status = 'due'; save(); renderMeetBadge(); toast('الاجتماع محتاج مفتاح Groq — ضيفه من الإعدادات'); openSettings(); return; }
+    m.status = 'running'; m.startedAt = Date.now(); m.minutes = []; m.summary = ''; m.err = '';
+    save(); renderMeetBadge();
+    addEvent('بدأ اجتماع في قاعة المكتب — ' + parts.length + ' حاضر');
+    if (window.OfficeScene && OfficeScene.gather) OfficeScene.gather(m.ids);
+    var cfg = Groq.cfg();
+    var names = parts.map(function (x) { return x.a.name + ' (' + x.p.name + ')'; }).join('، ');
+    var chain = Promise.resolve();
+    parts.forEach(function (x) {
+      chain = chain.then(function () {
+        var sys = chatBrief(x.p, x.a) + '\n' +
+          'انت دلوقتي في اجتماع في قاعة المكتب. الموضوع: «' + m.topic + '». الحاضرين: ' + names + '.\n' +
+          'ادّي مساهمة واحدة قصيرة (سطرين بالكتير) من بريفك انت بس، من غير أي سؤال لوكيل تاني.';
+        return Groq.chat({
+          key: cfg.key, model: cfg.model, maxTokens: 220,
+          messages: [{ role: 'system', content: sys }, { role: 'user', content: 'مساهمتك في الاجتماع؟' }]
+        }).then(function (res) {
+          m.minutes.push({ id: x.a.id, name: x.a.name, project: x.p.name, text: stripAsk((res && res.text) || '').trim() || '—' });
+        }).catch(function (err) {
+          m.minutes.push({ id: x.a.id, name: x.a.name, project: x.p.name, err: (err && err.text) || 'مردش' });
+        });
+        save();
+      });
+    });
+    chain.then(function () {
+      var lead = parts.filter(function (x) { return !x.a.parentId; })[0] || parts[0];
+      var body = m.minutes.map(function (mm) { return '• ' + mm.name + ': ' + (mm.text || mm.err || '—'); }).join('\n');
+      var sys2 = chatBrief(lead.p, lead.a) + '\nانت اللي بتكتب محضر الاجتماع بالعربي المصري: 3-5 سطور، قرارات ونقاط تنفيذ بس، من غير مقدمات.';
+      return Groq.chat({
+        key: cfg.key, model: cfg.model, maxTokens: 360,
+        messages: [{ role: 'system', content: sys2 }, { role: 'user', content: 'الموضوع: ' + m.topic + '\nالمساهمات:\n' + body }]
+      });
+    }).then(function (res) {
+      m.summary = stripAsk((res && res.text) || '').trim();
+      m.status = 'done'; m.doneAt = Date.now();
+      save(); renderMeetBadge();
+      addEvent('خلص اجتماع القاعة — المحضر محفوظ على الجهاز ده');
+      setTimeout(function () { if (window.OfficeScene && OfficeScene.dismiss) OfficeScene.dismiss(); }, 2600);
+      if ($('#meetList')) openMeetings();
+      toast('خلص الاجتماع — المحضر جاهز');
+    }).catch(function (err) {
+      m.status = 'done'; m.doneAt = Date.now();
+      m.err = 'الاجتماع وقف قبل المحضر: ' + ((err && err.text) || 'مشكلة في الاتصال');
+      save(); renderMeetBadge();
+      addEvent('اجتماع القاعة وقف قبل المحضر');
+      setTimeout(function () { if (window.OfficeScene && OfficeScene.dismiss) OfficeScene.dismiss(); }, 2600);
+      if ($('#meetList')) openMeetings();
+      toast('الاجتماع وقف — شوف السبب في المحضر');
+    });
+  }
+
   function openSettings() {
     var cfg = Groq.cfg();
     var html =
@@ -1018,6 +1317,7 @@
             '<button class="btn" id="stKeyShow" type="button">إظهار</button>' +
           '</div>' +
           '<span class="hintline">المفتاح بيتخزن في المتصفح على الجهاز ده بس، ومش بيتبعت لأي مكان غير api.groq.com. أي حد يستخدم المتصفح ده يقدر يستخدم المفتاح — امسحه لو الجهاز مش بتاعك.</span>' +
+          '<div id="stKeyCloud">' + keyCloudHtml() + '</div>' +
         '</div>' +
         '<div class="field"><label for="stModel">الموديل</label>' +
           '<select id="stModel">' + modelOptions(cfg.model) + '</select>' +
@@ -1063,12 +1363,16 @@
       $('#stSave', root).addEventListener('click', function () {
         var n = $('#stName', root).value.trim();
         if (n && n !== state.officeName) { addEvent('تم تغيير اسم المكتب لـ «' + n + '»'); state.officeName = n; }
-        Groq.save({ key: $('#stKey', root).value.trim(), model: $('#stModel', root).value });
+        var typedKey = $('#stKey', root).value.trim();
+        Groq.save({ key: typedKey, model: $('#stModel', root).value });
         var sv = $('#stSync', root).value.trim();
         if (window.Sync && sv && sv !== '••••••••') Sync.setSecret(sv);
-        save(); closeModal(); renderAll(); renderSync();
-        if (window.Sync && Sync.hasSecret()) { Sync.flush(syncPayload()).then(function () { renderSync(); }); }
-        toast('تم الحفظ');
+        save();
+        syncKeyToCloud(typedKey).then(function () {
+          closeModal(); renderAll(); renderSync();
+          if (window.Sync && Sync.hasSecret()) { Sync.flush(syncPayload()).then(function () { renderSync(); }); }
+          toast('تم الحفظ');
+        });
       });
       $('#stTest', root).addEventListener('click', function () {
         var key = $('#stKey', root).value.trim();
@@ -1089,6 +1393,15 @@
           out.className = 'test-out bad';
           out.textContent = (err && err.text) || 'الاختبار فشل.';
         });
+      });
+      var kcc = $('#stKeyCloudClear', root);
+      if (kcc) kcc.addEventListener('click', function () {
+        state.keyEnc = null;
+        save();
+        if (window.Sync && Sync.hasSecret()) Sync.flush(syncPayload()).catch(function () {});
+        var box = $('#stKeyCloud', root);
+        if (box) box.innerHTML = keyCloudHtml();
+        toast('اتمسحت نسخة السحابة — المفتاح فضل على الجهاز ده بس');
       });
       $('#stKeyClear', root).addEventListener('click', function () {
         Groq.clear();
@@ -1682,6 +1995,13 @@
   }
 
   function wire() {
+    var bo = $('#btnOwner');
+    if (bo) bo.addEventListener('click', openOwner);
+    var bm = $('#btnMeets');
+    if (bm) bm.addEventListener('click', openMeetings);
+    setInterval(tickMeetings, 20000);
+    setTimeout(tickMeetings, 1200);
+    renderMeetBadge();
     var glr = $('#glfRetry');
     if (glr) glr.addEventListener('click', function () { location.reload(); });
     $('#btnAddAgent').addEventListener('click', function () { openApproval(null); });
@@ -1780,6 +2100,8 @@
         sceneOk = OfficeScene.mount($('#scene'), $('#viewport'), {
         onPick: function (hit) {
           if (!hit) { ui.selected = null; renderSidebar(); renderCards(); OfficeScene.setSelected(null); return; }
+          if (hit.id === '__owner') { openOwner(); return; }
+          if (hit.id === '__hall') { openMeetings(); return; }
           if (hit.empty) { openApproval(null); return; }
           if (isPhone()) {
             ui.selected = hit.id;
@@ -1812,6 +2134,7 @@
       window.addEventListener('online', function () {
         if (Sync.hasSecret()) Sync.flush(syncPayload()).then(function () { renderSync(); });
       });
+      adoptCloudKey();
       if (Sync.hasSecret()) {
         Sync.pull().then(function (r) {
           if (r && r.ok && r.data && r.data.projects && r.data.projects.length !== undefined) {
@@ -1827,11 +2150,14 @@
               next.chats = {};
               Object.keys(localChats).forEach(function (k) { if (live[k]) next.chats[k] = localChats[k]; });
               next.mode = localMode;
+              next.meetings = state.meetings || [];
+              next.keyEnc = state.keyEnc || next.keyEnc || null;
               next.savedAt = remoteAt;
               state = next;
               try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
               window.__office.state = state;
               renderAll(); renderSync();
+              adoptCloudKey();
               toast('تم تحديث المكتب من السحابة');
             }
           }
@@ -1840,7 +2166,7 @@
       }
     }
     renderAll();
-    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload, sceneFallback: showSceneFallback, checkScene: checkScene };
+    window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload, sceneFallback: showSceneFallback, checkScene: checkScene, adoptCloudKey: adoptCloudKey, openSettings: openSettings, openOwner: openOwner, openMeetings: openMeetings, tickMeetings: tickMeetings, startMeeting: startMeeting, openMinutes: openMinutes };
     window.__office.state = state;
     setInterval(function () { renderEvents(); }, 60000);
   }
