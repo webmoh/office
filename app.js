@@ -48,6 +48,7 @@
         projectName: 'مصاريف الفندق',
         agentName: 'وكيل مراجعة المصاريف',
         role: 'مراجع مصاريف',
+        kind: 'expenses',
         tracks: 'مصاريف الفندق، الفواتير المرفقة، وفروق الحساب',
         touch: ['فواتير الفندق', 'كشف المصاريف', 'فروق الحساب']
       },
@@ -85,12 +86,15 @@
           name: x.agent.name || 'وكيل',
           role: x.agent.role || '',
           tracks: x.agent.tracks || '',
-          touch: Array.isArray(x.agent.touch) ? x.agent.touch : []
+          touch: Array.isArray(x.agent.touch) ? x.agent.touch : [],
+          kind: x.agent.kind === 'expenses' ? 'expenses' : 'view'
         } : null
       };
     });
     p.events = Array.isArray(p.events) ? p.events.slice(0, 40) : [];
     p.pending = p.pending || null;
+    p.mode = p.mode === 'run' ? 'run' : 'view';
+    p.runs = (p.runs && typeof p.runs === 'object') ? p.runs : {};
     return p;
   }
   function save() {
@@ -136,6 +140,11 @@
   function renderHeader() {
     $('#officeName').textContent = state.officeName;
     document.title = state.officeName + ' · المكتب';
+    document.querySelectorAll('.mode').forEach(function (b) {
+      b.classList.toggle('is-active', b.getAttribute('data-mode') === state.mode);
+    });
+    var bar = $('#runBar');
+    if (bar) bar.hidden = state.mode !== 'run';
   }
 
   function matches(p) {
@@ -143,6 +152,15 @@
     if (!q) return true;
     var hay = (p.name + ' ' + (p.agent ? p.agent.name + ' ' + p.agent.role : '')).toLowerCase();
     return hay.indexOf(q) !== -1;
+  }
+
+  function projActions(p) {
+    if (!isExpenses(p)) return '';
+    var run = runOf(p);
+    var out = '';
+    if (state.mode === 'run') out += '<button class="btn btn-mini btn-primary" data-upload="' + esc(p.id) + '">ارفع ملف المصاريف</button>';
+    if (run) out += '<button class="btn btn-mini" data-result="' + esc(p.id) + '">النتيجة · ' + esc(hhmm(run.at)) + '</button>';
+    return out ? '<div class="proj-acts">' + out + '</div>' : '';
   }
 
   function renderSidebar() {
@@ -168,6 +186,7 @@
           '</select>' +
           '<span class="proj-room">' + roomNo(i) + '</span>' +
         '</div>' +
+        projActions(p) +
       '</div>';
     });
     list.innerHTML = html || '<p style="color:#5f6c85;font-size:12px;padding:6px 4px">مفيش مشاريع مطابقة.</p>';
@@ -215,7 +234,8 @@
       el.className = 'card' + (ui.selected === p.id ? ' is-selected' : '') + (ui.search.trim() && !matches(p) ? ' is-dim' : '');
       el.dataset.id = p.id;
       el.innerHTML =
-        '<div class="card-title"><span class="dot ' + st.css + '"></span><span>' + esc(p.name) + '</span></div>' +
+        '<div class="card-title"><span class="dot ' + st.css + '"></span><span>' + esc(p.name) + '</span>' +
+        (runOf(p) ? '<span class="card-run" title="مراجعة جاهزة">✓</span>' : '') + '</div>' +
         '<div class="card-meta"><span class="card-agent">' + esc(p.agent ? p.agent.name : 'بدون وكيل') + '</span>' +
         '<span class="card-st" style="color:' + st.hex + '">' + st.label + '</span></div>';
       el.addEventListener('click', function () { select(p.id); });
@@ -322,6 +342,12 @@
         '<div class="chips" id="apSuggest">' + ROLE_SUGGESTIONS.map(function (r) {
           return '<span class="chip chip-suggest" data-role="' + esc(r) + '">' + esc(r) + '</span>';
         }).join('') + '</div>' +
+        '<div class="field"><label for="apKind">نوع الوكيل</label>' +
+          '<select id="apKind">' +
+            '<option value="view"' + (pf.kind === 'expenses' ? '' : ' selected') + '>عرض ومتابعة (مجاني)</option>' +
+            '<option value="expenses"' + (pf.kind === 'expenses' ? ' selected' : '') + '>مراجعة مصاريف (تنفيذ فعلي · Groq)</option>' +
+          '</select>' +
+          '<span class="hintline">وكيل المصاريف بيقرا ملف CSV/XLSX على جهازك، وبيبعت ملخص رقمي لـ Groq بمفتاحك.</span></div>' +
         '<div class="field"><label for="apTracks">بيتابع إيه</label>' +
           '<textarea id="apTracks" placeholder="المهام والحاجات اللي الوكيل مسؤول عنها">' + esc(pf.tracks || '') + '</textarea></div>' +
         '<div class="field"><label>مسموح يلمس (قراءة فقط)</label>' + touchChips(pf.touch && pf.touch.length ? pf.touch : ['تقارير المشروع', 'ملفات المكتب', 'حالة المهام']) +
@@ -358,6 +384,7 @@
     var agentName = $('#apAgent', root).value.trim();
     var role = $('#apRole', root).value.trim();
     var tracks = $('#apTracks', root).value.trim();
+    var kind = $('#apKind', root) && $('#apKind', root).value === 'expenses' ? 'expenses' : 'view';
 
     var target = selVal === '__new' ? null : byId(selVal);
     var projectName = target ? target.name : newName;
@@ -365,7 +392,7 @@
     if (!agentName) { toast('اكتب اسم الوكيل'); $('#apAgent', root).focus(); return; }
 
     var touch = ['تقارير المشروع', 'ملفات المكتب', 'حالة المهام'];
-    var agent = { name: agentName, role: role || 'وكيل', tracks: tracks || '—', touch: touch };
+    var agent = { name: agentName, role: role || 'وكيل', tracks: tracks || '—', touch: touch, kind: kind };
 
     if (target) {
       target.agent = agent;
@@ -384,6 +411,16 @@
     renderAll();
     toast('تم إنشاء الوكيل بعد موافقتك');
     if (window.OfficeScene && ui.selected) setTimeout(function () { OfficeScene.focusRoom(ui.selected); }, 120);
+  }
+
+  function sheetActions(p) {
+    if (!isExpenses(p)) return '';
+    var run = runOf(p);
+    var out = '';
+    if (state.mode === 'run') out += '<button class="btn btn-primary" id="shUpload">ارفع ملف المصاريف</button>';
+    else out += '<button class="btn" id="shRunMode">حوّل لتنفيذ فعلي</button>';
+    if (run) out += '<button class="btn" id="shResult">افتح آخر نتيجة · ' + esc(hhmm(run.at)) + '</button>';
+    return '<div class="sh-actions">' + out + '</div>';
   }
 
   function openRoomSheet(id) {
@@ -406,6 +443,7 @@
         '<div class="sh-row"><span class="sh-label">الحالة</span>' +
           '<select class="status-select st-' + st.css + '" id="sheetStatus">' + opts + '</select></div>' +
         '<div class="sh-row"><span class="sh-label">الغرفة</span><span class="sh-val">' + roomNo(idx) + '</span></div>' +
+        sheetActions(p) +
       '</div>' +
       '<div class="modal-foot">' +
         '<button class="btn btn-primary" id="sheetEdit">تعديل المشروع</button>' +
@@ -415,6 +453,12 @@
       $('#sheetX', root).addEventListener('click', closeModal);
       $('#sheetClose', root).addEventListener('click', closeModal);
       $('#sheetEdit', root).addEventListener('click', function () { closeModal(); openEdit(id); });
+      var up = $('#shUpload', root);
+      if (up) up.addEventListener('click', function () { closeModal(); pickExpensesFile(id); });
+      var rm = $('#shRunMode', root);
+      if (rm) rm.addEventListener('click', function () { closeModal(); state.mode = 'run'; save(); renderAll(); toast('وضع التنفيذ الفعلي شغال'); });
+      var rs = $('#shResult', root);
+      if (rs) rs.addEventListener('click', function () { closeModal(); openResult(id); });
       $('#sheetStatus', root).addEventListener('change', function (ev) {
         var v = ev.target.value;
         if (!STATUS[v] || v === p.status) return;
@@ -475,13 +519,37 @@
     });
   }
 
+  function modelOptions(cur) {
+    var list = ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
+    if (cur && list.indexOf(cur) === -1) list.unshift(cur);
+    return list.map(function (m) {
+      return '<option value="' + esc(m) + '"' + (m === cur ? ' selected' : '') + '>' + esc(m) + '</option>';
+    }).join('');
+  }
+
   function openSettings() {
+    var cfg = Groq.cfg();
     var html =
-      '<div class="modal-head"><h2>الإعدادات</h2><p>اسم المكتب وأسماء المشاريع والوكلاء كلها قابلة للتعديل</p></div>' +
+      '<div class="modal-head"><h2>الإعدادات</h2><p>اسم المكتب، ومفتاح التنفيذ الفعلي</p></div>' +
       '<div class="modal-body">' +
         '<div class="field"><label for="stName">اسم المكتب</label><input id="stName" type="text" value="' + esc(state.officeName) + '"/></div>' +
-        '<div class="cost-line"><span aria-hidden="true">●</span><span>البيانات محفوظة في المتصفح على الجهاز ده — مفيش سيرفر ومفيش اشتراك.</span></div>' +
-        '<div class="field"><label>نسخة احتياطية</label><div class="chips"><button class="btn" id="stExport" type="button">تنزيل نسخة JSON</button></div></div>' +
+        '<div class="field"><label for="stKey">Groq API key — للتنفيذ الفعلي</label>' +
+          '<div class="key-row">' +
+            '<input id="stKey" type="password" value="' + esc(cfg.key) + '" placeholder="gsk_..." autocomplete="off" spellcheck="false"/>' +
+            '<button class="btn" id="stKeyShow" type="button">إظهار</button>' +
+          '</div>' +
+          '<span class="hintline">المفتاح بيتخزن في المتصفح على الجهاز ده بس، ومش بيتبعت لأي مكان غير api.groq.com. أي حد يستخدم المتصفح ده يقدر يستخدم المفتاح — امسحه لو الجهاز مش بتاعك.</span>' +
+        '</div>' +
+        '<div class="field"><label for="stModel">الموديل</label>' +
+          '<select id="stModel">' + modelOptions(cfg.model) + '</select>' +
+          '<span class="hintline">اضغط «اختبر المفتاح» عشان تجيب الموديلات المتاحة لمفتاحك.</span></div>' +
+        '<div class="chips">' +
+          '<button class="btn" id="stTest" type="button">اختبر المفتاح</button>' +
+          '<button class="btn btn-danger" id="stKeyClear" type="button">امسح المفتاح</button>' +
+        '</div>' +
+        '<div class="test-out" id="stTestOut" hidden></div>' +
+        '<div class="cost-line"><span aria-hidden="true">●</span><span>بيانات المكتب محفوظة في المتصفح على الجهاز ده — مفيش سيرفر ومفيش اشتراك.</span></div>' +
+        '<div class="field"><label>نسخة احتياطية</label><div class="chips"><button class="btn" id="stExport" type="button">تنزيل نسخة JSON (من غير المفتاح)</button></div></div>' +
       '</div>' +
       '<div class="modal-foot">' +
         '<button class="btn btn-primary" id="stSave">حفظ</button>' +
@@ -490,11 +558,45 @@
         '<button class="btn btn-danger" id="stReset">استعادة البيانات الافتراضية</button>' +
       '</div>';
     openModal(html, function (root) {
+      var out = $('#stTestOut', root);
       $('#stCancel', root).addEventListener('click', closeModal);
+      $('#stKeyShow', root).addEventListener('click', function () {
+        var f = $('#stKey', root);
+        var show = f.type === 'password';
+        f.type = show ? 'text' : 'password';
+        this.textContent = show ? 'إخفاء' : 'إظهار';
+      });
       $('#stSave', root).addEventListener('click', function () {
         var n = $('#stName', root).value.trim();
         if (n && n !== state.officeName) { addEvent('تم تغيير اسم المكتب لـ «' + n + '»'); state.officeName = n; }
+        Groq.save({ key: $('#stKey', root).value.trim(), model: $('#stModel', root).value });
         save(); closeModal(); renderAll(); toast('تم الحفظ');
+      });
+      $('#stTest', root).addEventListener('click', function () {
+        var key = $('#stKey', root).value.trim();
+        out.hidden = false; out.className = 'test-out'; out.textContent = 'بختبر المفتاح…';
+        if (!key) { out.className = 'test-out bad'; out.textContent = 'مفيش مفتاح. الصق المفتاح الأول.'; return; }
+        Groq.listModels(key).then(function (ids) {
+          var chat = ids.filter(function (m) { return !/whisper|tts|guard|safety/i.test(m); });
+          var pick = Groq.pickModel(chat.length ? chat : ids, $('#stModel', root).value);
+          var sel = $('#stModel', root);
+          sel.innerHTML = (chat.length ? chat : ids).map(function (m) {
+            return '<option value="' + esc(m) + '">' + esc(m) + '</option>';
+          }).join('');
+          sel.value = pick;
+          Groq.save({ key: key, model: pick });
+          out.className = 'test-out ok';
+          out.textContent = 'المفتاح شغال · متاح ' + ids.length + ' موديل · اخترنا ' + pick;
+        }).catch(function (err) {
+          out.className = 'test-out bad';
+          out.textContent = (err && err.text) || 'الاختبار فشل.';
+        });
+      });
+      $('#stKeyClear', root).addEventListener('click', function () {
+        Groq.clear();
+        $('#stKey', root).value = '';
+        out.hidden = false; out.className = 'test-out'; out.textContent = 'اتمسح المفتاح من الجهاز.';
+        toast('تم مسح المفتاح');
       });
       $('#stExport', root).addEventListener('click', function () {
         var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
@@ -511,6 +613,169 @@
     });
   }
 
+  /* ---------------- expenses agent (Groq, from the browser) ---------------- */
+  var runAbort = null;
+
+  function hhmm(ts) {
+    try { return new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
+    catch (e) { return ''; }
+  }
+  function fmtMoney(n) {
+    if (typeof n !== 'number' || !isFinite(n)) return '—';
+    try { return n.toLocaleString('en-US', { maximumFractionDigits: 2 }); } catch (e) { return String(n); }
+  }
+  function isExpenses(p) { return !!(p && p.agent && p.agent.kind === 'expenses'); }
+  function runOf(p) { return (state.runs && state.runs[p.id]) || null; }
+  function hasKey() { return !!(window.Groq && Groq.cfg().key); }
+
+  function pickExpensesFile(pid) {
+    var inp = $('#fileInput');
+    if (!inp) return;
+    inp.value = '';
+    inp.dataset.project = pid;
+    inp.click();
+  }
+  function onFilePicked() {
+    var inp = $('#fileInput');
+    var f = inp.files && inp.files[0];
+    var pid = inp.dataset.project;
+    if (!f || !pid) return;
+    previewExpenses(pid, f);
+  }
+
+  function openError(title, text, opts) {
+    opts = opts || {};
+    var html = '<div class="modal-head"><h2>' + esc(title) + '</h2><p>مفيش أي حاجة اتخزنت من المحاولة دي.</p></div>' +
+      '<div class="modal-body"><div class="test-out bad">' + esc(text) + '</div></div>' +
+      '<div class="modal-foot">' +
+        (opts.settings ? '<button class="btn btn-primary" id="errSettings">الإعدادات</button>' : '') +
+        (opts.retry ? '<button class="btn" id="errRetry">جرب تاني</button>' : '') +
+        '<span class="spacer"></span><button class="btn" id="errClose">تمام</button>' +
+      '</div>';
+    openModal(html, function (root) {
+      $('#errClose', root).addEventListener('click', closeModal);
+      var a = $('#errSettings', root);
+      if (a) a.addEventListener('click', function () { closeModal(); openSettings(); });
+      var b = $('#errRetry', root);
+      if (b) b.addEventListener('click', function () { closeModal(); opts.retry(); });
+    });
+  }
+
+  function previewExpenses(pid, file) {
+    var p = byId(pid);
+    if (!p) return;
+    openModal('<div class="modal-head"><h2>بقرا الملف</h2><p>' + esc(file.name) + '</p></div>' +
+      '<div class="modal-body"><div class="loading"><span class="spinner"></span> بقرا الملف على جهازك…</div></div>');
+    Expenses.readFile(file).then(function (res) {
+      var ex = res.extract;
+      var cats = ex.categories.slice(0, 5).map(function (c) {
+        return '<div class="sh-row"><span class="sh-label">' + esc(c.name) + '</span><span class="sh-val">' + fmtMoney(c.sum) + ' · ' + c.count + ' صف</span></div>';
+      }).join('');
+      var payload = JSON.stringify(ex);
+      var keyOk = hasKey();
+      var html =
+        '<div class="modal-head"><h2>مراجعة المصاريف</h2><p>' + esc(p.name) + ' · ' + esc(file.name) + '</p></div>' +
+        '<div class="modal-body">' +
+          '<div class="field"><label>اللي قريته من الملف</label>' +
+            '<div class="sh-row"><span class="sh-label">صفوف</span><span class="sh-val">' + ex.file.rows_used + ' من ' + ex.file.rows_in_file + (ex.file.rows_skipped ? ' · اتجاهل ' + ex.file.rows_skipped : '') + '</span></div>' +
+            '<div class="sh-row"><span class="sh-label">الإجمالي</span><span class="sh-val">' + fmtMoney(ex.totals.sum) + ' ' + esc(ex.file.currency || '') + '</span></div>' +
+            '<div class="sh-row"><span class="sh-label">الفترة</span><span class="sh-val">' + esc(ex.file.from || '—') + ' → ' + esc(ex.file.to || '—') + '</span></div>' +
+            cats +
+          '</div>' +
+          '<div class="callout"><span class="co-icon" aria-hidden="true">✓</span><span>الملف بيتقري على جهازك. اللي بيتبعت لـ Groq هو الملخص الرقمي ده بس (' + payload.length + ' حرف)، مش الملف.</span></div>' +
+          '<details class="fold"><summary>شوف الملخص اللي هيتبعت بالظبط</summary><pre class="payload">' + esc(JSON.stringify(ex, null, 1)) + '</pre></details>' +
+          (keyOk
+            ? '<div class="cost-line"><span aria-hidden="true">●</span><span><strong>' + esc(Groq.cfg().model) + '</strong> · مفتاحك من المتصفح لـ api.groq.com</span></div>'
+            : '<div class="warn-banner"><span aria-hidden="true">⚠</span><span>مفيش مفتاح Groq. ضيفه من الإعدادات الأول.</span></div>') +
+        '</div>' +
+        '<div class="modal-foot">' +
+          (keyOk ? '<button class="btn btn-primary" id="pvRun">شغّل المراجعة</button>'
+                 : '<button class="btn btn-primary" id="pvKey">ضيف المفتاح</button>') +
+          '<button class="btn" id="pvCancel">إلغاء</button><span class="spacer"></span>' +
+        '</div>';
+      openModal(html, function (root) {
+        $('#pvCancel', root).addEventListener('click', closeModal);
+        var b = $('#pvRun', root);
+        if (b) b.addEventListener('click', function () { runExpenses(pid, ex, file.name); });
+        var k = $('#pvKey', root);
+        if (k) k.addEventListener('click', function () { closeModal(); openSettings(); });
+      });
+    }).catch(function (err) {
+      openError('مش قادر أقرا الملف', (err && err.text) || 'خطأ غير معروف');
+    });
+  }
+
+  function runExpenses(pid, ex, fileName) {
+    var p = byId(pid);
+    var cfg = Groq.cfg();
+    if (!cfg.key) {
+      openError('مفيش مفتاح Groq', 'ضيف المفتاح من الإعدادات وبعدين جرب تاني.', { settings: true });
+      return;
+    }
+    runAbort = new AbortController();
+    openModal('<div class="modal-head"><h2>بيراجع…</h2><p>' + esc(fileName) + '</p></div>' +
+      '<div class="modal-body"><div class="loading"><span class="spinner"></span> بيبعت الملخص لـ Groq وبيستنى الرد…</div>' +
+      '<p class="hintline">الملف نفسه مش بيتبعت. اللي بيتبعت هو الملخص الرقمي بس.</p></div>' +
+      '<div class="modal-foot"><button class="btn" id="runCancel">إلغاء</button></div>', function (root) {
+        $('#runCancel', root).addEventListener('click', function () { if (runAbort) runAbort.abort(); });
+      });
+    Groq.chat({ key: cfg.key, model: cfg.model, messages: Expenses.messages(ex), json: true, signal: runAbort.signal, maxTokens: 1600 })
+      .then(function (res) {
+        var checked = Expenses.checkResult(Expenses.parseResult(res.text), ex);
+        var run = { at: Date.now(), file: { name: fileName, rows: ex.totals.count }, model: res.model, extract: ex, result: checked };
+        state.runs = state.runs || {};
+        state.runs[pid] = run;
+        addEvent('«' + (p.agent ? p.agent.name : 'وكيل') + '» راجع ' + fileName + ' — ' + checked.findings.length + ' ملاحظة');
+        save(); renderAll(); openResult(pid);
+      })
+      .catch(function (err) {
+        if (err && err.name === 'AbortError') { closeModal(); toast('تم إلغاء المراجعة — مفيش أي حاجة اتخزنت'); return; }
+        openError('المراجعة ما اشتغلتش', (err && err.text) || 'خطأ غير معروف', {
+          settings: !!(err && (err.code === 'auth' || err.code === 'model')),
+          retry: function () { runExpenses(pid, ex, fileName); }
+        });
+      });
+  }
+
+  function openResult(pid) {
+    var p = byId(pid);
+    var run = state.runs && state.runs[pid];
+    if (!p || !run) return;
+    var r = run.result;
+    var findings = (r.findings || []).map(function (f) {
+      var sev = f.severity === 'high' ? 'high' : (f.severity === 'low' ? 'low' : 'med');
+      var badList = f.unverified || [];
+      var nums = (f.numbers || []).filter(function (n) { return badList.indexOf(n) === -1; }).map(function (n) { return '<span class="num">' + fmtMoney(n) + '</span>'; }).join('');
+      var bad = badList.map(function (n) { return '<span class="num num-bad">⚠ ' + fmtMoney(n) + '</span>'; }).join('');
+      return '<div class="finding sev-' + sev + '">' +
+        '<div class="f-head"><span class="f-dot"></span><strong>' + esc(f.title) + '</strong></div>' +
+        '<p>' + esc(f.detail) + '</p>' +
+        ((nums || bad) ? '<div class="nums">' + nums + bad + '</div>' : '') +
+        (f.flagged ? '<div class="f-flag">الرقم المتعلّم ⚠ مش موجود في الملخص — بنعرضه كملاحظة مش كحقيقة.</div>' : '') +
+      '</div>';
+    }).join('');
+    var recs = (r.recommendations || []).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('');
+    var html =
+      '<div class="modal-head"><h2>نتيجة المراجعة</h2>' +
+        '<p>' + esc(p.name) + ' · ' + esc(run.file.name) + ' · ' + esc(hhmm(run.at)) + '</p></div>' +
+      '<div class="modal-body">' +
+        (r.summary ? '<p class="summary">' + esc(r.summary) + '</p>' : '') +
+        (r.flagged ? '<div class="warn-banner"><span aria-hidden="true">⚠</span><span>' + r.flagged + ' بند فيهم أرقام مش موجودة في الملخص — متعلّمة تحت ومش بنعرضها كحقيقة.</span></div>' : '') +
+        (findings || '<p class="hintline">مفيش ملاحظات.</p>') +
+        (recs ? '<div class="field"><label>توصيات</label><ul class="recs">' + recs + '</ul></div>' : '') +
+        '<details class="fold"><summary>الأرقام اللي اتبعتت لـ Groq</summary><pre class="payload">' + esc(JSON.stringify(run.extract, null, 1)) + '</pre></details>' +
+        '<div class="result-head">محفوظة على الجهاز · ' + esc(hhmm(run.at)) + ' · ' + esc(run.model || '') + '</div>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+        '<button class="btn btn-primary" id="rsAgain">ارفع ملف تاني</button>' +
+        '<button class="btn" id="rsClose">إغلاق</button>' +
+      '</div>';
+    openModal(html, function (root) {
+      $('#rsClose', root).addEventListener('click', closeModal);
+      $('#rsAgain', root).addEventListener('click', function () { closeModal(); pickExpensesFile(pid); });
+    });
+  }
+
   /* ---------------- wiring ---------------- */
   function wire() {
     $('#btnAddAgent').addEventListener('click', function () { openApproval(null); });
@@ -524,16 +789,28 @@
 
     document.querySelectorAll('.mode').forEach(function (b) {
       b.addEventListener('click', function () {
-        if (b.getAttribute('data-mode') === 'run') {
-          toast('التنفيذ الفعلي محتاج مفتاح AI ونت — لسه مش مفعّل في النسخة المجانية');
-          return;
+        var m = b.getAttribute('data-mode');
+        if (m === state.mode) return;
+        state.mode = m;
+        save(); renderHeader(); renderSidebar(); renderCards();
+        if (m === 'run') {
+          toast(hasKey() ? 'وضع التنفيذ الفعلي شغال — افتح غرفة وكيل المصاريف وارفع ملف'
+                         : 'وضع التنفيذ الفعلي — محتاج مفتاح Groq من الإعدادات');
         }
       });
     });
+    var rbs = $('#runBarSettings');
+    if (rbs) rbs.addEventListener('click', openSettings);
+    var fi = $('#fileInput');
+    if (fi) fi.addEventListener('change', onFilePicked);
 
     $('#projList').addEventListener('click', function (ev) {
       var editBtn = ev.target.closest('[data-edit]');
       if (editBtn) { ev.stopPropagation(); openEdit(editBtn.getAttribute('data-edit')); return; }
+      var upBtn = ev.target.closest('[data-upload]');
+      if (upBtn) { ev.stopPropagation(); pickExpensesFile(upBtn.getAttribute('data-upload')); return; }
+      var resBtn = ev.target.closest('[data-result]');
+      if (resBtn) { ev.stopPropagation(); openResult(resBtn.getAttribute('data-result')); return; }
       var item = ev.target.closest('.proj');
       if (item) select(item.getAttribute('data-id'));
     });
@@ -557,7 +834,7 @@
         return;
       }
       var pf = state.pending;
-      openApproval({ projectName: pf.projectName, agentName: pf.agentName, role: pf.role, tracks: pf.tracks, touch: pf.touch });
+      openApproval({ projectName: pf.projectName, agentName: pf.agentName, role: pf.role, kind: pf.kind, tracks: pf.tracks, touch: pf.touch });
     });
 
     var hint = $('#hint');
