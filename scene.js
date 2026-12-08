@@ -29,6 +29,76 @@
   }
   function box(w, h, d, m) { return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); }
 
+  /* ---------------- one desk (one agent) ---------------- */
+  function deskUnit(parent, o) {
+    var hex = STATUS_HEX[o.status] || 0x38d6b6;
+    var w = o.w, d = o.d;
+    var grp = new THREE.Group();
+    grp.position.set(o.x, 0, o.z);
+    var topMat = mat(o.manager ? 0x5f6f89 : 0x54637a, { roughness: 0.58, metalness: 0.26 });
+    var top = box(w, 0.09, d, topMat);
+    top.position.y = 0.62; top.castShadow = true; top.receiveShadow = true;
+    grp.add(top);
+    var legMat = mat(0x3a4757, { roughness: 0.8 });
+    [[-w / 2 + 0.09, -d / 2 + 0.09], [w / 2 - 0.09, -d / 2 + 0.09], [-w / 2 + 0.09, d / 2 - 0.09], [w / 2 - 0.09, d / 2 - 0.09]].forEach(function (q) {
+      var leg = box(0.08, 0.6, 0.08, legMat);
+      leg.position.set(q[0], 0.3, q[1]); leg.castShadow = true; grp.add(leg);
+    });
+    var mon = new THREE.Group();
+    mon.position.set(0, 0.665, -d / 2 + 0.16);
+    var mw = Math.min(0.8, w * 0.52);
+    var monBody = box(mw, 0.44, 0.05, mat(0x2b3648, { roughness: 0.5, metalness: 0.4 }));
+    monBody.position.y = 0.25; monBody.castShadow = true; mon.add(monBody);
+    var stand = box(0.09, 0.16, 0.09, mat(0x161d28, { roughness: 0.6 }));
+    stand.position.y = 0.06; mon.add(stand);
+    var screen = new THREE.Mesh(new THREE.PlaneGeometry(mw - 0.1, 0.35),
+      new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: hex, emissiveIntensity: 0.85, roughness: 0.35, metalness: 0 }));
+    screen.position.set(0, 0.25, 0.031);
+    mon.add(screen);
+    grp.add(mon);
+    var paper = box(0.3, 0.015, 0.2, mat(0x3b4759, { roughness: 0.9 }));
+    paper.position.set(w / 2 - 0.24, 0.675, d / 2 - 0.18);
+    grp.add(paper);
+    var cz = d / 2 + 0.4;
+    var chair = new THREE.Group();
+    chair.position.set(0, 0, cz);
+    var seat = box(0.48, 0.08, 0.46, mat(0x415063, { roughness: 0.75 }));
+    seat.position.y = 0.46; seat.castShadow = true; chair.add(seat);
+    var backRest = box(0.48, 0.48, 0.08, mat(0x415063, { roughness: 0.75 }));
+    backRest.position.set(0, 0.72, 0.21); backRest.castShadow = true; chair.add(backRest);
+    var pole = box(0.08, 0.44, 0.08, mat(0x1c2532, { roughness: 0.7 }));
+    pole.position.y = 0.24; chair.add(pole);
+    grp.add(chair);
+    var sc = o.manager ? 1.14 : 0.9;
+    var agent = new THREE.Group();
+    agent.position.set(0, 0, cz + 0.05);
+    var body = new THREE.Mesh(new THREE.CapsuleGeometry(0.165 * sc, 0.3 * sc, 4, 12),
+      new THREE.MeshStandardMaterial({ color: o.accent || 0x38d6b6, roughness: 0.55, metalness: 0.1 }));
+    body.position.y = 0.78 * sc; body.castShadow = true; agent.add(body);
+    var head = new THREE.Mesh(new THREE.SphereGeometry(0.185 * sc, 18, 14), mat(0xe8d6c0, { roughness: 0.75 }));
+    head.position.y = 1.16 * sc; head.castShadow = true; agent.add(head);
+    var visor = box(0.26 * sc, 0.07, 0.06, new THREE.MeshStandardMaterial({
+      color: 0x0b1220, emissive: hex, emissiveIntensity: 0.9, roughness: 0.4
+    }));
+    visor.position.set(0, 1.18 * sc, -0.16 * sc);
+    agent.add(visor);
+    grp.add(agent);
+    parent.add(grp);
+    return { group: grp, screen: screen, avatar: agent, screenMat: screen.material, x: o.x, z: o.z };
+  }
+
+  function specSpots(n) {
+    if (n <= 0) return [];
+    if (n === 1) return [{ x: 0, z: 1.05 }];
+    if (n === 2) return [{ x: -0.72, z: 1.05 }, { x: 0.72, z: 1.05 }];
+    if (n === 3) return [{ x: -1.06, z: 1.05 }, { x: 0, z: 1.05 }, { x: 1.06, z: 1.05 }];
+    if (n === 4) return [{ x: -1.26, z: 1.05 }, { x: -0.42, z: 1.05 }, { x: 0.42, z: 1.05 }, { x: 1.26, z: 1.05 }];
+    var out = [], i;
+    for (i = 0; i < 4; i++) out.push({ x: -1.26 + 0.84 * i, z: 0.58 });
+    for (i = 0; i < Math.min(4, n - 4); i++) out.push({ x: -1.26 + 0.84 * i, z: 1.62 });
+    return out;
+  }
+
   /* ---------------- one room ---------------- */
   function buildRoom(room, index) {
     var g = new THREE.Group();
@@ -83,7 +153,8 @@
 
     var slot = {
       id: room.id, empty: !!room.empty, col: col, row: row, group: g, ring: null, avatar: null,
-      screen: null, lift: 0, phase: index * 0.9, anchor: new THREE.Vector3(x, CARD_Y, z)
+      screen: null, lift: 0, phase: index * 0.9, anchor: new THREE.Vector3(x, CARD_Y, z),
+      avatars: [], screens: [], rings: [], desks: []
     };
 
     if (room.empty) {
@@ -105,96 +176,60 @@
       var p2 = box(0.13, 0.05, 0.95, plusMat); p2.position.set(0, 0.27, 0); plusG.add(p2);
       g.add(plusG);
     } else {
-      // status ring on the floor
+      var list = (room.agents && room.agents.length) ? room.agents : [{ id: 'one', status: room.status, manager: true }];
+      var mgr = null, specs = [], i;
+      for (i = 0; i < list.length; i++) { if (list[i].manager && !mgr) mgr = list[i]; else specs.push(list[i]); }
+      if (!mgr && list.length) { mgr = list[0]; specs = list.slice(1); }
+      if (!mgr) mgr = { id: 'one', status: room.status, manager: true };
+
+      // status halo on the floor
       var ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.42, 1.58, 56),
-        new THREE.MeshBasicMaterial({ color: statusHex, transparent: true, opacity: 0.5, side: THREE.DoubleSide })
+        new THREE.RingGeometry(1.74, 1.9, 64),
+        new THREE.MeshBasicMaterial({ color: statusHex, transparent: true, opacity: 0.4, side: THREE.DoubleSide })
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.225;
+      ring.position.y = 0.228;
       g.add(ring);
-      slot.ring = ring;
+      slot.ring = ring; slot.rings.push(ring);
 
-      // desk
-      var desk = new THREE.Group();
-      desk.position.set(0.3, 0, 0.15);
-      var topMat = mat(0x55647a, { roughness: 0.58, metalness: 0.25 });
-      var top = box(1.75, 0.09, 0.85, topMat);
-      top.position.y = 0.62; top.castShadow = true; top.receiveShadow = true;
-      desk.add(top);
-      var legMat = mat(0x3a4757, { roughness: 0.8 });
-      [[-0.78, -0.34], [0.78, -0.34], [-0.78, 0.34], [0.78, 0.34]].forEach(function (p) {
-        var leg = box(0.08, 0.6, 0.08, legMat);
-        leg.position.set(p[0], 0.3, p[1]);
-        leg.castShadow = true;
-        desk.add(leg);
+      // the head of the room: the manager's platform + bigger desk
+      var platMat = mat(room.empty ? 0x232d3a : 0x33445c, { roughness: 0.9, metalness: 0.1 });
+      var plat = box(2.6, 0.05, 1.55, platMat);
+      plat.position.set(0, 0.235, -0.85);
+      plat.receiveShadow = true;
+      g.add(plat);
+      var edgeMat = new THREE.MeshStandardMaterial({
+        color: accent, emissive: accent, emissiveIntensity: 0.5, roughness: 0.5
       });
-      // monitor
-      var mon = new THREE.Group();
-      mon.position.set(0, 0.665, -0.24);
-      var monBody = box(0.78, 0.46, 0.05, mat(0x2b3648, { roughness: 0.5, metalness: 0.4 }));
-      monBody.position.y = 0.26; monBody.castShadow = true;
-      mon.add(monBody);
-      var stand = box(0.09, 0.16, 0.09, mat(0x161d28, { roughness: 0.6 }));
-      stand.position.y = 0.06; mon.add(stand);
-      var screen = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.37),
-        new THREE.MeshStandardMaterial({
-          color: 0x0b1220, emissive: statusHex, emissiveIntensity: 0.85,
-          roughness: 0.35, metalness: 0
-        }));
-      screen.position.set(0, 0.26, 0.031);
-      mon.add(screen);
-      slot.screen = screen;
-      desk.add(mon);
-      // a couple of papers on the desk
-      var paper = box(0.34, 0.015, 0.24, mat(0x3b4759, { roughness: 0.9 }));
-      paper.position.set(-0.52, 0.675, 0.2);
-      desk.add(paper);
-      g.add(desk);
+      var platEdge = box(2.6, 0.045, 0.05, edgeMat);
+      platEdge.position.set(0, 0.245, -0.09);
+      g.add(platEdge);
 
-      // chair
-      var chair = new THREE.Group();
-      chair.position.set(0.3, 0, 1.12);
-      var seat = box(0.52, 0.08, 0.5, mat(0x415063, { roughness: 0.75 }));
-      seat.position.y = 0.46; seat.castShadow = true;
-      chair.add(seat);
-      var backRest = box(0.52, 0.52, 0.08, mat(0x415063, { roughness: 0.75 }));
-      backRest.position.set(0, 0.72, 0.24); backRest.castShadow = true;
-      chair.add(backRest);
-      var pole = box(0.08, 0.44, 0.08, mat(0x1c2532, { roughness: 0.7 }));
-      pole.position.y = 0.24;
-      chair.add(pole);
-      g.add(chair);
+      var head = deskUnit(g, { x: 0, z: -0.92, w: 2.05, d: 0.95, manager: true, accent: accent, status: mgr.status });
+      slot.avatars.push(head.avatar); slot.screens.push(head.screenMat);
+      slot.desks.push({ x: head.x, z: head.z, manager: true });
 
-      // the agent
-      if (room.agent !== false) {
-        var agent = new THREE.Group();
-        agent.position.set(0.3, 0, 0.98);
-        var bodyMat = new THREE.MeshStandardMaterial({ color: accent, roughness: 0.55, metalness: 0.1 });
-        var body = new THREE.Mesh(new THREE.CapsuleGeometry(0.165, 0.3, 4, 12), bodyMat);
-        body.position.y = 0.78; body.castShadow = true;
-        agent.add(body);
-        var head = new THREE.Mesh(new THREE.SphereGeometry(0.185, 18, 14),
-          mat(0xe8d6c0, { roughness: 0.75 }));
-        head.position.y = 1.16; head.castShadow = true;
-        agent.add(head);
-        var visor = box(0.26, 0.07, 0.06, new THREE.MeshStandardMaterial({
-          color: 0x0b1220, emissive: statusHex, emissiveIntensity: 0.9, roughness: 0.4
-        }));
-        visor.position.set(0, 1.18, -0.16);
-        agent.add(visor);
-        g.add(agent);
-        slot.avatar = agent;
-      }
+      // specialists around the head
+      var spots = specSpots(specs.length);
+      var sw = specs.length >= 4 ? 0.82 : 0.95;
+      var sd = specs.length >= 5 ? 0.6 : 0.7;
+      spots.forEach(function (sp, k) {
+        var a = specs[k];
+        if (!a) return;
+        var u = deskUnit(g, { x: sp.x, z: sp.z, w: sw, d: sd, manager: false, accent: accent, status: a.status });
+        slot.avatars.push(u.avatar); slot.screens.push(u.screenMat);
+        slot.desks.push({ x: u.x, z: u.z, manager: false });
+      });
 
       // plant in the corner
-      var pot = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.12, 0.24, 12), mat(0x26333f, { roughness: 0.85 }));
-      pot.position.set(1.5, 0.32, -1.5); pot.castShadow = true;
+      var pot = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.22, 12), mat(0x26333f, { roughness: 0.85 }));
+      pot.position.set(1.78, 0.31, -1.72); pot.castShadow = true;
       g.add(pot);
-      var leaves = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 10),
-        mat(0x3d8a68, { roughness: 0.9 }));
-      leaves.position.set(1.5, 0.66, -1.5); leaves.scale.set(1, 0.85, 1); leaves.castShadow = true;
+      var leaves = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), mat(0x3d8a68, { roughness: 0.9 }));
+      leaves.position.set(1.78, 0.62, -1.72); leaves.scale.set(1, 0.85, 1); leaves.castShadow = true;
       g.add(leaves);
+      slot.avatar = head.avatar;
+      slot.screen = head.screenMat;
     }
 
     R.world.add(g);
@@ -352,15 +387,19 @@
         s.group.scale.set(e, e, e);
       }
       s.group.position.y += (s.lift - s.group.position.y) * 0.16;
-      if (s.avatar && !R.reduce) {
-        s.avatar.position.y = Math.sin(t * 1.5 + s.phase) * 0.022;
+      if (s.avatars && s.avatars.length && !R.reduce) {
+        for (var av = 0; av < s.avatars.length; av++) {
+          s.avatars[av].position.y = Math.sin(t * 1.5 + s.phase + av * 0.8) * 0.022;
+        }
       }
-      if (s.ring && !R.reduce) {
-        var k = 0.42 + Math.sin(t * 1.8 + s.phase) * 0.16;
-        s.ring.material.opacity = k;
+      if (s.rings && s.rings.length && !R.reduce) {
+        var kk = 0.34 + Math.sin(t * 1.8 + s.phase) * 0.13;
+        for (var rg = 0; rg < s.rings.length; rg++) s.rings[rg].material.opacity = kk;
       }
-      if (s.screen && !R.reduce) {
-        s.screen.material.emissiveIntensity = 0.72 + Math.sin(t * 2.2 + s.phase) * 0.18;
+      if (s.screens && s.screens.length && !R.reduce) {
+        for (var sm = 0; sm < s.screens.length; sm++) {
+          s.screens[sm].emissiveIntensity = 0.72 + Math.sin(t * 2.2 + s.phase + sm * 0.9) * 0.18;
+        }
       }
     }
 
@@ -493,10 +532,16 @@
       });
     },
     setRooms: function (rooms) {
-      var sig = rooms.map(function (r) { return r.id + ':' + r.status + ':' + r.accent + ':' + (r.empty ? 1 : 0); }).join('|');
+      var sig = rooms.map(function (r) {
+        return r.id + ':' + r.status + ':' + r.accent + ':' + (r.empty ? 1 : 0) + ':' +
+          (r.agents || []).map(function (a) { return a.id + a.status + (a.manager ? 'M' : 'S'); }).join(',');
+      }).join('|');
       if (sig === R.sig) return;
-      var structural = sig.split('|').map(function (s) { return s.split(':')[0]; }).join(',') !==
-        (R.sig ? R.sig.split('|').map(function (s) { return s.split(':')[0]; }).join(',') : '');
+      var shape = rooms.map(function (r) {
+        return r.id + ':' + (r.agents || []).map(function (a) { return a.id; }).join(',');
+      }).join('|');
+      var structural = shape !== R.shape;
+      R.shape = shape;
       R.sig = sig;
       if (structural) rebuild(rooms);
       else R.slots.forEach(function (s, i) { updateLook(s, rooms[i]); });
@@ -525,12 +570,14 @@
         var cr = card.getBoundingClientRect();
         R.slots.forEach(function (b) {
           if (a === b) return;
-          var v = new THREE.Vector3(b.group.position.x + 0.3, 0.75, b.group.position.z + 0.15).project(R.camera);
-          var sx = rect.left + (v.x * 0.5 + 0.5) * w;
-          var sy = rect.top + (-v.y * 0.5 + 0.5) * h;
-          if (sx > cr.left - 6 && sx < cr.right + 6 && sy > cr.top - 6 && sy < cr.bottom + 6) {
-            out.push(a.id + ' covers desk of ' + b.id);
-          }
+          (b.desks || []).forEach(function (dk) {
+            var v = new THREE.Vector3(b.group.position.x + dk.x, 0.72, b.group.position.z + dk.z).project(R.camera);
+            var sx = rect.left + (v.x * 0.5 + 0.5) * w;
+            var sy = rect.top + (-v.y * 0.5 + 0.5) * h;
+            if (sx > cr.left - 6 && sx < cr.right + 6 && sy > cr.top - 6 && sy < cr.bottom + 6) {
+              out.push(a.id + ' covers desk of ' + b.id);
+            }
+          });
         });
       });
       return out;
@@ -541,6 +588,10 @@
       var rect = R.canvas.getBoundingClientRect();
       var v = new THREE.Vector3(s.group.position.x, 0.4, s.group.position.z).project(R.camera);
       return { x: rect.left + (v.x * 0.5 + 0.5) * R.rect.width, y: rect.top + (-v.y * 0.5 + 0.5) * R.rect.height };
+    },
+    deskCount: function (id) {
+      var s = R.slots.filter(function (x) { return x.id === id; })[0];
+      return s ? s.desks.length : 0;
     },
     fillRatio: function () {
       return { hh: R.hh, dirY: R.dirY, ratio: R.rect.height ? (R.rect.height / (2 * R.hh * R.camera.zoom)) : 0 };
@@ -576,7 +627,11 @@
   function updateLook(slot, room) {
     if (!room || slot.empty || room.empty) return;
     var hex = STATUS_HEX[room.status] || 0x38d6b6;
-    if (slot.ring) slot.ring.material.color.setHex(hex);
-    if (slot.screen) slot.screen.material.emissive.setHex(hex);
+    if (slot.rings) slot.rings.forEach(function (r) { r.material.color.setHex(hex); });
+    var list = (room.agents || []).slice().sort(function (a, b) { return (b.manager ? 1 : 0) - (a.manager ? 1 : 0); });
+    if (slot.screens) slot.screens.forEach(function (m, i) {
+      var a = list[i];
+      m.emissive.setHex(a ? (STATUS_HEX[a.status] || hex) : hex);
+    });
   }
 })();
