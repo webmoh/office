@@ -50,8 +50,14 @@
       <div class="cards" id="cards"></div>
       <div class="vignette" aria-hidden="true"></div>
       <div class="gl-fallback" id="glFallback" hidden>
-        <strong>المتصفح مش قادر يعرض المشهد ثلاثي الأبعاد</strong>
-        <span>جرّب تحديث الصفحة أو متصفح أحدث (Chrome أو Safari).</span>
+        <div class="glf-card">
+          <strong>المشهد ثلاثي الأبعاد مش ظاهر</strong>
+          <span>الغرف والوكلاء مش بيتحرسوا، بس المشاريع والوكلاء شغالين عادي من الكروت أو القايمة. لو ده اتكرر: الإعدادات ← تشخيص المشهد.</span>
+          <span class="glf-reason" id="glfReason"></span>
+          <div class="glf-actions">
+            <button class="btn btn-mini btn-primary" id="glfRetry" type="button">جرب تحمّل المشهد تاني</button>
+          </div>
+        </div>
       </div>
       <div class="hint" id="hint">اسحب للدوران · عجلة الفأرة للتقريب</div>
     </div>
