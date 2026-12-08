@@ -33,6 +33,7 @@
         <button type="button" class="mode" data-mode="run">تنفيذ فعلي</button>
       </div>
       <button type="button" class="btn btn-primary" id="btnAddAgent"><span aria-hidden="true">+</span> وكيل جديد</button>
+      <button type="button" class="btn btn-mini" id="syncChip" hidden title="حالة المزامنة">غير متزامن</button>
       <button type="button" class="btn btn-icon" id="btnSettings" aria-label="الإعدادات" title="الإعدادات">⚙</button>
     </div>
   </header>
@@ -68,6 +69,31 @@
 </div>
 
 <div class="modal-root" id="modalRoot" hidden></div>
+
+<aside class="chatdock" id="chatDock" hidden aria-label="شات الوكيل">
+  <div class="cd-head">
+    <div class="cd-id">
+      <span class="dot active" id="cdDot"></span>
+      <div class="cd-txt"><div class="cd-name" id="cdName">—</div><div class="cd-sub" id="cdSub"></div></div>
+    </div>
+    <div class="cd-tools">
+      <button type="button" class="btn btn-mini" id="cdClear" title="امسح الشات" aria-label="امسح الشات">مسح</button>
+      <button type="button" class="btn btn-icon" id="cdClose" title="إغلاق" aria-label="إغلاق">✕</button>
+    </div>
+  </div>
+  <div class="cd-note"><span>بمفتاحك على الجهاز — اللي بتكتبه في الشات بيتبعت لـ Groq من المتصفح مباشرة، والشات محفوظ هنا بس ومش بيتزامن.</span></div>
+  <div class="cd-warn" id="cdWarn" hidden>
+    <span>مفيش مفتاح Groq. الوكيل مش هيرد غير لما تضيفه.</span>
+    <button type="button" class="btn btn-mini" id="cdCfg">الإعدادات</button>
+  </div>
+  <div class="cd-msgs" id="cdMsgs"></div>
+  <div class="cd-foot">
+    <textarea id="chatText" rows="1" placeholder="اكتب للوكيل…" aria-label="رسالة"></textarea>
+    <button type="button" class="btn btn-primary" id="chatSend">إرسال</button>
+    <button type="button" class="btn btn-danger" id="chatStop" hidden>إيقاف</button>
+  </div>
+  <div class="cd-hint">Enter يبعت · Shift+Enter سطر جديد · <span id="cdModel"></span></div>
+</aside>
 <input type="file" id="fileInput" accept=".csv,.xlsx,.xls,.tsv,.txt" hidden/>
 <div class="toast-root" id="toastRoot" aria-live="polite"></div>
 
@@ -76,6 +102,7 @@
 <script src="scene.js"></script>
 <script src="groq.js"></script>
 <script src="expenses.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
