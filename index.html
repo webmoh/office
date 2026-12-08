@@ -69,6 +69,10 @@
       <h2>المشاريع</h2>
       <span class="pill" id="projCount">0</span>
     </div>
+    <div class="owner-bar">
+      <button class="obtn" id="btnOwner" type="button"><span class="obtn-ico" aria-hidden="true">◈</span><span>مكتب المالك · ملخص</span></button>
+      <button class="obtn" id="btnMeets" type="button"><span class="obtn-ico" aria-hidden="true">▣</span><span>قاعة الاجتماعات</span><span class="obtn-badge" id="meetBadge" hidden></span></button>
+    </div>
     <div class="proj-list" id="projList"></div>
     <div id="pendingSlot"></div>
     <div class="side-foot"><span class="dot-live" aria-hidden="true"></span><span>شغال على جهاز المكتب · بدون اشتراك</span></div>
@@ -110,6 +114,7 @@
 <script src="groq.js"></script>
 <script src="expenses.js"></script>
 <script src="sync.js"></script>
+<script src="keyvault.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
