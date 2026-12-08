@@ -249,6 +249,8 @@ h1,h2,h3,p{margin:0}
 }
 .side-head{display:flex;align-items:center;gap:8px;padding:0 4px 10px}
 .side-head h2{font-size:13px;font-weight:700;color:#cfd8e8;letter-spacing:.2px}
+.side-add{margin-inline-start:auto;font-size:11px;line-height:1;padding:5px 9px;border-radius:9px;border:1px solid #2b3a4d;background:#16202e;color:#9fe8d6;cursor:pointer;white-space:nowrap;font-family:inherit}
+.side-add:hover{border-color:#3f5a72;background:#1b2839;color:#c8fff0}
 .pill{
   font-size:11px;font-weight:700;color:var(--muted);
   background:var(--panel-2);border:1px solid var(--line-soft);
