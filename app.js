@@ -18,7 +18,7 @@
     paused: { label: 'متوقف', hex: '#8a97ae', css: 'paused' }
   };
   var ACCENTS = ['#38d6b6', '#8f7df8', '#f2b544', '#59a8f5', '#ef8fb4', '#43d97f'];
-  var BUILD = 'v0.3.0 · 2026-12-08';
+  var BUILD = 'v0.2.3 · 2026-12-08';
   var memOnly = false, rtTimer = null;
   var sceneMounted = false;
   function isPhone() { return window.matchMedia('(max-width: 760px)').matches; }
@@ -1471,48 +1471,62 @@
     var cfg = Groq.cfg();
     var html =
       '<div class="modal-head"><h2>الإعدادات</h2><p>اسم المكتب، مفتاح التنفيذ الفعلي، ومصادر الوكيل</p></div>' +
+      '<div class="st-tabs" role="tablist">' +
+        '<button class="st-tab is-on" type="button" role="tab" data-tab="key" aria-selected="true">المفتاح والموديل</button>' +
+        '<button class="st-tab" type="button" role="tab" data-tab="links" aria-selected="false">الوصلات</button>' +
+        '<button class="st-tab" type="button" role="tab" data-tab="sync" aria-selected="false">المزامنة</button>' +
+        '<button class="st-tab" type="button" role="tab" data-tab="scene" aria-selected="false">المشهد</button>' +
+      '</div>' +
       '<div class="modal-body">' +
-        '<div class="field"><label for="stName">اسم المكتب</label><input id="stName" type="text" value="' + esc(state.officeName) + '"/></div>' +
-        '<div class="field"><label for="stKey">Groq API key — للتنفيذ الفعلي</label>' +
-          '<div class="key-row">' +
-            '<input id="stKey" type="password" value="' + esc(cfg.key) + '" placeholder="gsk_..." autocomplete="off" spellcheck="false"/>' +
-            '<button class="btn" id="stKeyShow" type="button">إظهار</button>' +
+        '<div class="st-pane" data-pane="key">' +
+          '<div class="field"><label for="stName">اسم المكتب</label><input id="stName" type="text" value="' + esc(state.officeName) + '"/></div>' +
+          '<div class="field"><label for="stKey">Groq API key — للتنفيذ الفعلي</label>' +
+            '<div class="key-row">' +
+              '<input id="stKey" type="password" value="' + esc(cfg.key) + '" placeholder="gsk_..." autocomplete="off" spellcheck="false"/>' +
+              '<button class="btn" id="stKeyShow" type="button">إظهار</button>' +
+            '</div>' +
+            '<span class="hintline">المفتاح بيتخزن في المتصفح على الجهاز ده بس، ومش بيتبعت لأي مكان غير api.groq.com. أي حد يستخدم المتصفح ده يقدر يستخدم المفتاح — امسحه لو الجهاز مش بتاعك.</span>' +
+            '<div id="stKeyCloud">' + keyCloudHtml() + '</div>' +
           '</div>' +
-          '<span class="hintline">المفتاح بيتخزن في المتصفح على الجهاز ده بس، ومش بيتبعت لأي مكان غير api.groq.com. أي حد يستخدم المتصفح ده يقدر يستخدم المفتاح — امسحه لو الجهاز مش بتاعك.</span>' +
-          '<div id="stKeyCloud">' + keyCloudHtml() + '</div>' +
-        '</div>' +
-        '<div class="field"><label for="stModel">الموديل</label>' +
-          '<select id="stModel">' + modelOptions(cfg.model) + '</select>' +
-          '<span class="hintline">اضغط «اختبر المفتاح» عشان تجيب الموديلات المتاحة لمفتاحك.</span></div>' +
-        '<div class="chips">' +
-          '<button class="btn" id="stTest" type="button">اختبر المفتاح</button>' +
-          '<button class="btn btn-danger" id="stKeyClear" type="button">امسح المفتاح</button>' +
-        '</div>' +
-        '<div class="test-out" id="stTestOut" hidden></div>' +
-        '<div class="field"><label for="stHook">رابط webhook الإيميلات (اختياري)</label>' +
-          '<div class="key-row">' +
-            '<input id="stHook" type="url" dir="ltr" value="' + esc(emailHook()) + '" placeholder="https://n8n.example.com/webhook/office-emails" autocomplete="off" spellcheck="false"/>' +
-            '<button class="btn" id="stHookTest" type="button">اختبر</button>' +
+          '<div class="field"><label for="stModel">الموديل</label>' +
+            '<select id="stModel">' + modelOptions(cfg.model) + '</select>' +
+            '<span class="hintline">اضغط «اختبر المفتاح» عشان تجيب الموديلات المتاحة لمفتاحك.</span></div>' +
+          '<div class="chips">' +
+            '<button class="btn" id="stTest" type="button">اختبر المفتاح</button>' +
+            '<button class="btn btn-danger" id="stKeyClear" type="button">امسح المفتاح</button>' +
           '</div>' +
-          '<span class="hintline">لو سجلت الرابط ده، الوكيل يبقى يقدر يقرا إيميلاتك: التطبيق بينادي الرابط من المتصفح لما تسأله عن إيميلاتك. اللي بيرجع (آخر 10 إيميلات: من، الموضوع، مقتطف، التاريخ، مقروء) بيتحط في برومبت الوكيل وبيتبعت لـ Groq مع سؤالك. الرابط بيتخزن على الجهاز ده بس ومش بيتزامن. اختبره الأول: لازم يرجع إيميلات.</span>' +
-          '<div class="test-out" id="stHookOut" hidden></div>' +
+          '<div class="test-out" id="stTestOut" hidden></div>' +
+          '<div class="field"><label>نسخة احتياطية</label><div class="chips"><button class="btn" id="stExport" type="button">تنزيل نسخة JSON (من غير المفتاح)</button></div></div>' +
+          '<div class="field"><label>نسخة التطبيق</label><div class="sh-row"><span class="sh-label">مبنية بتاريخ</span><span class="sh-val" id="stBuild">' + esc(BUILD) + '</span></div>' +
+            '<span class="hintline">لو النسخة دي مش اللي متوقعها، اعمل تحديث قوي للصفحة (Ctrl+Shift+R) — المتصفح ساعات بيفضل شايل نسخة قديمة.</span></div>' +
         '</div>' +
-        '<div class="cost-line"><span aria-hidden="true">●</span><span>بيانات المكتب محفوظة في المتصفح على الجهاز ده — مفيش سيرفر ومفيش اشتراك.</span></div>' +
-        '<div class="field"><label for="stSync">رمز المزامنة</label>' +
-          '<div class="key-row">' +
-            '<input id="stSync" type="password" value="' + (window.Sync && Sync.hasSecret() ? '••••••••' : '') + '" placeholder="الصق رمز المزامنة هنا" autocomplete="off" spellcheck="false"/>' +
-            '<button class="btn" id="stSyncClear" type="button">امسح الرمز</button>' +
+        '<div class="st-pane" data-pane="links" hidden>' +
+          '<div class="field"><label for="stHook">رابط webhook الإيميلات (اختياري)</label>' +
+            '<div class="key-row">' +
+              '<input id="stHook" type="url" dir="ltr" value="' + esc(emailHook()) + '" placeholder="https://n8n.example.com/webhook/office-emails" autocomplete="off" spellcheck="false"/>' +
+              '<button class="btn" id="stHookTest" type="button">اختبر</button>' +
+            '</div>' +
+            '<span class="hintline">لو سجلت الرابط ده، الوكيل يبقى يقدر يقرا إيميلاتك: التطبيق بينادي الرابط من المتصفح لما تسأله عن إيميلاتك. اللي بيرجع (آخر 10 إيميلات: من، الموضوع، مقتطف، التاريخ، مقروء) بيتحط في برومبت الوكيل وبيتبعت لـ Groq مع سؤالك. الرابط بيتخزن على الجهاز ده بس ومش بيتزامن. اختبره الأول: لازم يرجع إيميلات.</span>' +
+            '<div class="test-out" id="stHookOut" hidden></div>' +
           '</div>' +
-          '<span class="hintline">الرمز بيتخزن في المتصفح ده بس، ومش بيتبعت لأي مكان غير مشروع المزامنة بتاعك. اللي بيترفع: المشاريع والوكلاء ومهامهم بس — مش مفتاح Groq، ولا نتايج المراجعات، ولا الشات، ولا أسماء أي ملفات.</span>' +
         '</div>' +
-        '<div class="cost-line"><span aria-hidden="true">●</span><span>حالة المزامنة: <strong id="stSyncState">' + esc(syncLabel()) + '</strong></span>' +
-        '<div class="cost-line"><span aria-hidden="true">●</span><span>المزامنة اللحظية: <strong id="stRt">' + esc(rtLabel()) + '</strong></span></div>' +
-          '<button class="btn btn-mini" id="stSyncNow" type="button" style="margin-inline-start:auto">زامن دلوقتي</button></div>' +
-        '<div class="field"><label>نسخة احتياطية</label><div class="chips"><button class="btn" id="stExport" type="button">تنزيل نسخة JSON (من غير المفتاح)</button></div></div>' +
-        '<div class="field"><label>نسخة التطبيق</label><div class="sh-row"><span class="sh-label">مبنية بتاريخ</span><span class="sh-val" id="stBuild">' + esc(BUILD) + '</span></div>' +
-          '<span class="hintline">لو النسخة دي مش اللي متوقعها، اعمل تحديث قوي للصفحة (Ctrl+Shift+R) — المتصفح ساعات بيفضل شايل نسخة قديمة.</span></div>' +
-        '<div class="field"><label>المشهد ثلاثي الأبعاد</label><div class="chips"><button class="btn" id="stDiag" type="button">تشخيص المشهد</button></div>' +
-          '<span class="hintline">لو الغرف مش ظاهرة، اضغط هنا: بيوريك WebGL والكانفس والفريمات وأي غلط من المتصفح.</span></div>' +
+        '<div class="st-pane" data-pane="sync" hidden>' +
+          '<div class="field"><label for="stSync">رمز المزامنة</label>' +
+            '<div class="key-row">' +
+              '<input id="stSync" type="password" value="' + (window.Sync && Sync.hasSecret() ? '••••••••' : '') + '" placeholder="الصق رمز المزامنة هنا" autocomplete="off" spellcheck="false"/>' +
+              '<button class="btn" id="stSyncClear" type="button">امسح الرمز</button>' +
+            '</div>' +
+            '<span class="hintline">الرمز بيتخزن في المتصفح ده بس، ومش بيتبعت لأي مكان غير مشروع المزامنة بتاعك. اللي بيترفع: المشاريع والوكلاء ومهامهم بس — مش مفتاح Groq، ولا نتايج المراجعات، ولا الشات، ولا أسماء أي ملفات.</span>' +
+          '</div>' +
+          '<div class="cost-line"><span aria-hidden="true">●</span><span>حالة المزامنة: <strong id="stSyncState">' + esc(syncLabel()) + '</strong></span></div>' +
+          '<div class="cost-line"><span aria-hidden="true">●</span><span>المزامنة اللحظية: <strong id="stRt">' + esc(rtLabel()) + '</strong></span>' +
+            '<button class="btn btn-mini" id="stSyncNow" type="button" style="margin-inline-start:auto">زامن دلوقتي</button></div>' +
+          '<div class="cost-line"><span aria-hidden="true">●</span><span>بيانات المكتب محفوظة في المتصفح على الجهاز ده — مفيش سيرفر ومفيش اشتراك.</span></div>' +
+        '</div>' +
+        '<div class="st-pane" data-pane="scene" hidden>' +
+          '<div class="field"><label>المشهد ثلاثي الأبعاد</label><div class="chips"><button class="btn" id="stDiag" type="button">تشخيص المشهد</button></div>' +
+            '<span class="hintline">لو الغرف مش ظاهرة، اضغط هنا: بيوريك WebGL والكانفاس والفريمات وأي غلط من المتصفح.</span></div>' +
+        '</div>' +
       '</div>' +
       '<div class="modal-foot">' +
         '<button class="btn btn-primary" id="stSave">حفظ</button>' +
@@ -1521,6 +1535,25 @@
         '<button class="btn btn-danger" id="stReset">استعادة البيانات الافتراضية</button>' +
       '</div>';
     openModal(html, function (root) {
+      var mbox = root.querySelector('.modal');
+      if (mbox) mbox.classList.add('has-tabs');
+      var stTabs = root.querySelectorAll('.st-tab');
+      function showStTab(name) {
+        Array.prototype.forEach.call(stTabs, function (b) {
+          var on = b.getAttribute('data-tab') === name;
+          b.classList.toggle('is-on', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        Array.prototype.forEach.call(root.querySelectorAll('.st-pane'), function (p) {
+          p.hidden = p.getAttribute('data-pane') !== name;
+        });
+        var bd = root.querySelector('.modal-body');
+        if (bd) bd.scrollTop = 0;
+      }
+      Array.prototype.forEach.call(stTabs, function (b) {
+        b.addEventListener('click', function () { showStTab(b.getAttribute('data-tab')); });
+      });
+      if (window.innerWidth > 760) { var nmf = $('#stName', root); if (nmf) nmf.focus(); }
       var out = $('#stTestOut', root);
       var sdiag = $('#stDiag', root);
       if (sdiag) sdiag.addEventListener('click', openDiag);
