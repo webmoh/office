@@ -30,7 +30,7 @@
     <div class="actions">
       <div class="mode-toggle" id="modeToggle" role="group" aria-label="وضع المكتب">
         <button type="button" class="mode is-active" data-mode="view">عرض ومتابعة</button>
-        <button type="button" class="mode" data-mode="run" aria-disabled="true" title="التنفيذ الفعلي محتاج مفتاح AI — لسه مش مفعّل">تنفيذ فعلي <span class="soon">قريباً</span></button>
+        <button type="button" class="mode" data-mode="run">تنفيذ فعلي</button>
       </div>
       <button type="button" class="btn btn-primary" id="btnAddAgent"><span aria-hidden="true">+</span> وكيل جديد</button>
       <button type="button" class="btn btn-icon" id="btnSettings" aria-label="الإعدادات" title="الإعدادات">⚙</button>
@@ -38,6 +38,11 @@
   </header>
 
   <main class="stage">
+    <div class="runbar" id="runBar" hidden>
+      <span class="rb-dot" aria-hidden="true"></span>
+      <span>وضع التنفيذ الفعلي · الوكيل بيشتغل بمفتاحك على الجهاز ده</span>
+      <button type="button" class="btn btn-mini btn-ghost" id="runBarSettings">إعدادات المفتاح</button>
+    </div>
     <div class="viewport" id="viewport">
       <canvas id="scene"></canvas>
       <div class="cards" id="cards"></div>
@@ -63,10 +68,14 @@
 </div>
 
 <div class="modal-root" id="modalRoot" hidden></div>
+<input type="file" id="fileInput" accept=".csv,.xlsx,.xls,.tsv,.txt" hidden/>
 <div class="toast-root" id="toastRoot" aria-live="polite"></div>
 
 <script src="vendor/three.min.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
 <script src="scene.js"></script>
+<script src="groq.js"></script>
+<script src="expenses.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
