@@ -44,10 +44,11 @@
 
   /* ---- walking: floor plan + A* so agents never cut through desks or walls ---- */
   function obstacles() {
-    var obs = [], h = S / 2;
+    var obs = [];
     R.slots.forEach(function (s) {
-      obs.push({ x0: s.wx - h - 0.26, x1: s.wx - h + 0.14, z0: s.wz - h - 0.26, z1: s.wz + h + 0.26 });
-      obs.push({ x0: s.wx - h - 0.26, x1: s.wx + h + 0.26, z0: s.wz - h - 0.26, z1: s.wz - h + 0.14 });
+      var hx = s.hw || S / 2, hz = s.hd || S / 2;
+      obs.push({ x0: s.wx - hx - 0.26, x1: s.wx - hx + 0.14, z0: s.wz - hz - 0.26, z1: s.wz + hz + 0.26 });
+      obs.push({ x0: s.wx - hx - 0.26, x1: s.wx + hx + 0.26, z0: s.wz - hz - 0.26, z1: s.wz - hz + 0.14 });
       (s.desks || []).forEach(function (d) {
         obs.push({
           x0: d.x - d.w / 2 - 0.20, x1: d.x + d.w / 2 + 0.20,
@@ -231,12 +232,71 @@
     return out;
   }
 
+  /* ---------------- owner desk + meeting hall ---------------- */
+  var HALL_MAX = 15, HALL_TABLE = { w: 6.2, d: 1.3 };
+  function hallSeats() {
+    var out = [], i, x;
+    for (i = 0; i < 8; i++) { x = -2.45 + i * 0.7; out.push([x, -1.52]); }
+    for (i = 0; i < 7; i++) { x = -2.1 + i * 0.7; out.push([x, 1.52]); }
+    return out;
+  }
+
+  function buildSpecial(g, room, accent, RW, RD) {
+    var gold = new THREE.MeshStandardMaterial({ color: 0xf2c14a, emissive: 0xb98a1e, emissiveIntensity: 0.5, roughness: 0.35, metalness: 0.5 });
+    if (room.owner) {
+      var plinth = box(3.3, 0.14, 2.2, mat(0x3a4257, { roughness: 0.85, metalness: 0.2 }));
+      plinth.position.set(0, 0.27, -0.35); plinth.receiveShadow = true; g.add(plinth);
+      var rim = box(3.34, 0.05, 0.06, gold);
+      rim.position.set(0, 0.345, 0.74); g.add(rim);
+      var desk = box(1.9, 0.1, 0.9, mat(0x6b5a33, { roughness: 0.5, metalness: 0.35 }));
+      desk.position.set(0, 0.62, -0.45); desk.castShadow = true; g.add(desk);
+      var legMat = mat(0x3a3222, { roughness: 0.8 });
+      [[-0.82, -0.35], [0.82, -0.35], [-0.82, 0.3], [0.82, 0.3]].forEach(function (q) {
+        var leg = box(0.08, 0.5, 0.08, legMat);
+        leg.position.set(q[0], 0.37, -0.45 + q[1]); g.add(leg);
+      });
+      var mon = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.34),
+        new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: 0xf2c14a, emissiveIntensity: 0.75, roughness: 0.4 }));
+      mon.position.set(0, 0.92, -0.72); g.add(mon);
+      var plaque = box(0.62, 0.2, 0.05, gold);
+      plaque.position.set(0, 0.4, 0.66); g.add(plaque);
+      var chair = box(0.5, 0.09, 0.48, mat(0x46506a, { roughness: 0.75 }));
+      chair.position.set(0, 0.46, 0.5); chair.castShadow = true; g.add(chair);
+      var back = box(0.5, 0.5, 0.08, mat(0x46506a, { roughness: 0.75 }));
+      back.position.set(0, 0.72, 0.72); g.add(back);
+      return;
+    }
+    // meeting hall: one long table for up to 15, seats both sides, a wall screen
+    var TW = HALL_TABLE.w, TD = HALL_TABLE.d;
+    var top = box(TW, 0.12, TD, mat(0x4a5568, { roughness: 0.55, metalness: 0.25 }));
+    top.position.set(0, 0.6, 0); top.castShadow = true; top.receiveShadow = true; g.add(top);
+    var inset = new THREE.Mesh(new THREE.PlaneGeometry(TW - 0.5, TD - 0.34),
+      mat(0x39445a, { roughness: 0.9 }));
+    inset.rotation.x = -Math.PI / 2; inset.position.set(0, 0.665, 0); g.add(inset);
+    var tleg = mat(0x2b3444, { roughness: 0.8 });
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (q) {
+      var l = box(0.12, 0.6, 0.12, tleg);
+      l.position.set(q[0] * (TW / 2 - 0.35), 0.3, q[1] * (TD / 2 - 0.28)); g.add(l);
+    });
+    var glow = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(4.2, RW - 1.2), 1.15),
+      new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: accent, emissiveIntensity: 0.6, roughness: 0.5 }));
+    glow.position.set(0, 1.62, -RD / 2 + 0.17); g.add(glow);
+    var seats = hallSeats();
+    var chairMat = mat(0x415063, { roughness: 0.8 });
+    seats.forEach(function (q) {
+      var seat = box(0.42, 0.07, 0.4, chairMat);
+      seat.position.set(q[0], 0.44, q[1]); g.add(seat);
+      var bk = box(0.42, 0.42, 0.07, chairMat);
+      bk.position.set(q[0], 0.66, q[1] + (q[1] < 0 ? -0.2 : 0.2)); g.add(bk);
+    });
+    return seats;
+  }
+
   /* ---------------- one room ---------------- */
-  function buildRoom(room, index) {
+  function buildRoom(room, index, geo) {
     var g = new THREE.Group();
-    var col = index % R.cols, row = Math.floor(index / R.cols);
-    var x = col * (S + G) - R.W / 2 + S / 2;
-    var z = row * (S + G) - R.D / 2 + S / 2;
+    var col = geo.col, row = geo.row, x = geo.x, z = geo.z;
+    var RW = geo.w, RD = geo.d;
     g.position.set(x, 0, z);
 
     var accent = room.empty ? 0x2b3646 : (room.accent || 0x38d6b6);
@@ -244,7 +304,7 @@
 
     // floor plate
     var floorMat = mat(room.empty ? 0x1d2734 : 0x2c3b53, { roughness: 0.88, metalness: 0.16 });
-    var floor = box(S, 0.2, S, floorMat);
+    var floor = box(RW, 0.2, RD, floorMat);
     floor.position.y = 0.1;
     floor.receiveShadow = true;
     floor.userData = { id: room.id, empty: !!room.empty };
@@ -252,7 +312,7 @@
     R.pickables.push(floor);
 
     // inner tile
-    var inner = new THREE.Mesh(new THREE.PlaneGeometry(S - 0.55, S - 0.55),
+    var inner = new THREE.Mesh(new THREE.PlaneGeometry(RW - 0.55, RD - 0.55),
       mat(room.empty ? 0x222c3a : 0x34455f, { roughness: 0.95 }));
     inner.rotation.x = -Math.PI / 2;
     inner.position.y = 0.205;
@@ -263,12 +323,12 @@
 
     // walls on the far sides (-x, -z)
     var wallMat = mat(0x44546b, { roughness: 0.7, metalness: 0.22 });
-    var back = box(S, WALL_H, 0.16, wallMat);
-    back.position.set(0, WALL_H / 2 + 0.1, -S / 2 + 0.08);
+    var back = box(RW, WALL_H, 0.16, wallMat);
+    back.position.set(0, WALL_H / 2 + 0.1, -RD / 2 + 0.08);
     back.castShadow = true; back.receiveShadow = true;
     g.add(back);
-    var side = box(0.16, WALL_H, S, wallMat);
-    side.position.set(-S / 2 + 0.08, WALL_H / 2 + 0.1, 0);
+    var side = box(0.16, WALL_H, RD, wallMat);
+    side.position.set(-RW / 2 + 0.08, WALL_H / 2 + 0.1, 0);
     side.castShadow = true; side.receiveShadow = true;
     g.add(side);
 
@@ -276,11 +336,11 @@
     var trimMat = new THREE.MeshStandardMaterial({
       color: accent, emissive: accent, emissiveIntensity: room.empty ? 0.06 : 0.75, roughness: 0.45
     });
-    var trimB = box(S, 0.055, 0.19, trimMat);
-    trimB.position.set(0, WALL_H + 0.12, -S / 2 + 0.08);
+    var trimB = box(RW, 0.055, 0.19, trimMat);
+    trimB.position.set(0, WALL_H + 0.12, -RD / 2 + 0.08);
     g.add(trimB);
-    var trimS = box(0.19, 0.055, S, trimMat);
-    trimS.position.set(-S / 2 + 0.08, WALL_H + 0.12, 0);
+    var trimS = box(0.19, 0.055, RD, trimMat);
+    trimS.position.set(-RW / 2 + 0.08, WALL_H + 0.12, 0);
     g.add(trimS);
 
     var slot = {
@@ -289,9 +349,18 @@
       avatars: [], screens: [], rings: [], desks: [], actors: []
     };
 
+    if (room.owner || room.hall) {
+      slot.seats = buildSpecial(g, room, accent, RW, RD);
+      if (room.hall) slot.desks.push({ x: 0, z: 0, w: HALL_TABLE.w, d: HALL_TABLE.d });
+      R.world.add(g);
+      slot.wx = x; slot.wz = z; slot.hw = RW / 2; slot.hd = RD / 2;
+      R.slots.push(slot);
+      return slot;
+    }
+
     if (room.empty) {
       // dashed outline + plus, marking an empty room ready for an agent
-      var lineGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(S - 0.5, 0.02, S - 0.5));
+      var lineGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(RW - 0.5, 0.02, RD - 0.5));
       var dashed = new THREE.LineSegments(lineGeo, new THREE.LineDashedMaterial({
         color: 0x475a76, dashSize: 0.32, gapSize: 0.26, transparent: true, opacity: 0.9
       }));
@@ -359,17 +428,17 @@
 
       // plant in the corner
       var pot = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.22, 12), mat(0x26333f, { roughness: 0.85 }));
-      pot.position.set(1.78, 0.31, -1.72); pot.castShadow = true;
+      pot.position.set(RW / 2 - 0.42, 0.31, -RD / 2 + 0.48); pot.castShadow = true;
       g.add(pot);
       var leaves = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), mat(0x3d8a68, { roughness: 0.9 }));
-      leaves.position.set(1.78, 0.62, -1.72); leaves.scale.set(1, 0.85, 1); leaves.castShadow = true;
+      leaves.position.set(RW / 2 - 0.42, 0.62, -RD / 2 + 0.48); leaves.scale.set(1, 0.85, 1); leaves.castShadow = true;
       g.add(leaves);
       slot.avatar = head.avatar;
       slot.screen = head.screenMat;
     }
 
     R.world.add(g);
-    slot.wx = x; slot.wz = z;
+    slot.wx = x; slot.wz = z; slot.hw = RW / 2; slot.hd = RD / 2;
     R.slots.push(slot);
     return slot;
   }
@@ -397,11 +466,29 @@
     R.scene.add(R.world);
     R.actorsLayer = new THREE.Group();
     R.world.add(R.actorsLayer);
-    R.cols = rooms.length <= 2 ? 2 : (rooms.length <= 4 ? 2 : 3);
-    R.rows = Math.max(1, Math.ceil(rooms.length / R.cols));
+    var singles = rooms.filter(function (r) { return !r.hall; });
+    var halls = rooms.filter(function (r) { return !!r.hall; });
+    R.cols = singles.length <= 2 ? 2 : (singles.length <= 4 ? 2 : 3);
+    R.rows = Math.max(1, Math.ceil(singles.length / R.cols));
+    var cells = [];
+    singles.forEach(function (r, i) { cells.push({ room: r, col: i % R.cols, row: Math.floor(i / R.cols), span: 1 }); });
+    halls.forEach(function (r) {
+      var lastRow = R.rows - 1;
+      var used = singles.length - lastRow * R.cols;
+      var span = R.cols - used;
+      if (span >= 2) cells.push({ room: r, col: used, row: lastRow, span: span });
+      else { cells.push({ room: r, col: 0, row: R.rows, span: R.cols }); R.rows += 1; }
+    });
     R.W = R.cols * S + (R.cols - 1) * G;
     R.D = R.rows * S + (R.rows - 1) * G;
-    rooms.forEach(function (r, i) { buildRoom(r, i); });
+    cells.forEach(function (c, i) {
+      var w = c.span * S + (c.span - 1) * G;
+      buildRoom(c.room, i, {
+        x: c.col * (S + G) - R.W / 2 + w / 2,
+        z: c.row * (S + G) - R.D / 2 + S / 2,
+        w: w, d: S, col: c.col, row: c.row
+      });
+    });
     R.actors = {};
     R.slots.forEach(function (s) {
       (s.actors || []).forEach(function (a) { R.actors[a.id] = a; });
@@ -548,6 +635,8 @@
         if (A.state === 'pause') {
           A.timer -= dt;
           if (A.timer <= 0) A.state = 'walk';
+        } else if (A.state === 'seat') {
+          // stays seated until dismissed
         } else if (A.state !== 'idle') {
           var wp = A.queue[0];
           if (!wp) {
@@ -555,6 +644,10 @@
             A.avatar.position.set(A.x, 0, A.z); A.avatar.rotation.y = 0;
           } else if (wp.pause != null) {
             A.queue.shift(); A.state = 'pause'; A.timer = wp.pause / 1000;
+          } else if (wp.seat) {
+            A.queue.shift(); A.state = 'seat';
+            A.avatar.rotation.y = A.seatYaw || 0;
+            A.avatar.position.set(A.x, -0.16, A.z);
           } else {
             var ddx = wp.x - A.x, ddz = wp.z - A.z;
             var dist = Math.sqrt(ddx * ddx + ddz * ddz), step = A.speed * adt;
@@ -567,7 +660,11 @@
           }
         }
         if (!R.reduce) {
-          if (A.state === 'pause') {
+          if (A.state === 'seat') {
+            A.body.rotation.x = 0.16; A.arm.rotation.z = 0.35;
+            A.arm.rotation.x = Math.sin(t * 1.6 + A.walkPhase) * 0.12;
+            A.head.rotation.y = Math.sin(t * 0.9 + A.walkPhase) * 0.2;
+          } else if (A.state === 'pause') {
             A.arm.rotation.z = 0.95; A.body.rotation.x = -0.04; A.arm.rotation.x = 0;
             A.head.rotation.y = Math.sin(t * 1.1 + A.walkPhase) * 0.18;
           } else if (A.state !== 'idle') {
@@ -803,6 +900,37 @@
       A.state = 'walk';
       A.away = true;
       return true;
+    },
+    gather: function (ids) {
+      var hall = R.slots.filter(function (s) { return s.id === '__hall'; })[0];
+      if (!hall) return 0;
+      var n = 0;
+      var seats = (hall.seats && hall.seats.length) ? hall.seats : [[0, 0]];
+      (ids || []).slice(0, seats.length).forEach(function (id, k) {
+        var A = R.actors[id];
+        if (!A) return;
+        var q = seats[k];
+        var sx = hall.wx + q[0], sz = hall.wz + q[1];
+        var pts = findPath(A.x, A.z, sx, sz) || [{ x: sx, z: sz }];
+        A.queue = pts.concat([{ seat: true }]);
+        A.state = 'walk';
+        A.seatYaw = Math.atan2(q[0], q[1]);
+        n++;
+      });
+      return n;
+    },
+    dismiss: function () {
+      var n = 0;
+      Object.keys(R.actors).forEach(function (id) {
+        var A = R.actors[id];
+        if (A.state !== 'seat') return;
+        var back = findPath(A.x, A.z, A.homeX, A.homeZ) || [];
+        A.queue = back.concat([{ x: A.homeX, z: A.homeZ }]);
+        A.state = 'walk';
+        A.avatar.position.y = 0;
+        n++;
+      });
+      return n;
     },
     hold: function (id, ms) {
       var A = R.actors[id];
