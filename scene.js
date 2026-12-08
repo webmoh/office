@@ -18,7 +18,8 @@
     yaw: 0, zoom: 1, cols: 2, rows: 2, W: 0, D: 0,
     target: new THREE.Vector3(0, 0.45, 0), goal: { x: 0, z: 0 }, zoomGoal: 1, hh: 0, hhGoal: 0, vShift: 0, vShiftGoal: 0,
     rect: { width: 1, height: 1 }, onPick: null, reduce: false, ready: false,
-    clock: 0, last: 0, isMobile: false, dirY: 1.34, actors: {}, actorsLayer: null
+    clock: 0, last: 0, isMobile: false, dirY: 1.34, actors: {}, actorsLayer: null,
+    onContextLost: null, diag: { error: null, frames: 0, lastFrame: 0, lost: false, lostAt: 0, restored: 0, glError: null, checked: false }
   };
 
   /* ---------------- material / geometry helpers ---------------- */
@@ -192,6 +193,23 @@
     armMesh.castShadow = true;
     armPivot.add(armMesh);
     agent.add(armPivot);
+    if (o.manager) {
+      // manager marker: a small gold crown over the head, so it reads even alone
+      var crownMat = new THREE.MeshStandardMaterial({
+        color: 0xf2c14a, emissive: 0xc08f1c, emissiveIntensity: 0.65, roughness: 0.34, metalness: 0.45
+      });
+      var crown = new THREE.Group();
+      var band = box(0.26 * sc, 0.05 * sc, 0.09 * sc, crownMat);
+      crown.add(band);
+      [-0.085, 0, 0.085].forEach(function (dx) {
+        var spike = new THREE.Mesh(new THREE.ConeGeometry(0.04 * sc, 0.10 * sc, 4), crownMat);
+        spike.position.set(dx * sc, 0.072 * sc, 0);
+        crown.add(spike);
+      });
+      crown.position.set(0, 1.16 * sc + 0.255 * sc, 0);
+      crown.name = 'crown';
+      agent.add(crown);
+    }
     R.actorsLayer.add(agent);
     parent.add(grp);
     return {
@@ -373,6 +391,7 @@
   }
 
   function rebuild(rooms) {
+    if (!R.renderer || !R.scene) return;
     disposeWorld();
     R.world = new THREE.Group();
     R.scene.add(R.world);
@@ -485,6 +504,8 @@
   /* ---------------- loop ---------------- */
   function tick(now) {
     R.raf = requestAnimationFrame(tick);
+    R.diag.frames++;
+    R.diag.lastFrame = Date.now();
     var t = now / 1000;
     var raw = t - (R.last || t);
     var dt = Math.min(0.05, raw);
@@ -585,8 +606,22 @@
     try {
       R.renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
     } catch (err) {
+      R.diag.error = (err && err.message) || String(err || 'WebGLRenderer failed');
       return false;
     }
+    if (!R.renderer || !R.renderer.getContext || !R.renderer.getContext()) {
+      R.diag.error = 'no webgl context on the renderer';
+      return false;
+    }
+    canvas.addEventListener('webglcontextlost', function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      R.diag.lost = true; R.diag.lostAt = Date.now();
+      if (typeof R.onContextLost === 'function') R.onContextLost();
+    }, false);
+    canvas.addEventListener('webglcontextrestored', function () {
+      R.diag.lost = false; R.diag.restored++;
+      try { resize(); } catch (err) {}
+    }, false);
     R.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, R.isMobile ? 2 : 2));
     R.renderer.outputColorSpace = THREE.SRGBColorSpace;
     R.renderer.shadowMap.enabled = !R.isMobile;
@@ -784,6 +819,47 @@
     },
     walk: function (fromId, toId, opts) { return this.handoff(fromId, toId, opts); },
     setSpeed: function (mult) { R.speedMul = mult || 1; return R.speedMul; },
+    onContextLost: function (fn) { R.onContextLost = fn; },
+    diagnostics: function () {
+      var c = R.canvas, gl = null, probe = { webgl2: false, webgl1: false, version: '', vendor: '', renderer: '', maxTex: 0, error: '' };
+      try { gl = (R.renderer && R.renderer.getContext) ? R.renderer.getContext() : null; } catch (e) { gl = null; }
+      try {
+        var t = document.createElement('canvas');
+        var g2 = t.getContext('webgl2');
+        if (g2) probe.webgl2 = true;
+        var g1 = g2 || t.getContext('webgl') || t.getContext('experimental-webgl');
+        if (!g2 && g1) probe.webgl1 = true;
+        if (g1) {
+          probe.version = String(g1.getParameter(g1.VERSION) || '');
+          probe.vendor = String(g1.getParameter(g1.VENDOR) || '');
+          probe.renderer = String(g1.getParameter(g1.RENDERER) || '');
+          var dbg = g1.getExtension('WEBGL_debug_renderer_info');
+          if (dbg) {
+            probe.renderer = String(g1.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || probe.renderer);
+            probe.vendor = String(g1.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || probe.vendor);
+          }
+          probe.maxTex = g1.getParameter(g1.MAX_TEXTURE_SIZE) || 0;
+          probe.error = g1.getError();
+        } else { probe.error = 'no context'; }
+      } catch (e) { probe.error = String((e && e.message) || e); }
+      if (gl && !R.diag.checked) {
+        try { R.diag.glError = gl.getError(); R.diag.checked = true; } catch (e) {}
+      }
+      var info = (R.renderer && R.renderer.info && R.renderer.info.render) ? R.renderer.info.render : null;
+      return {
+        mounted: !!R.renderer, mountError: R.diag.error, probe: probe,
+        dpr: window.devicePixelRatio || 1,
+        canvasCss: c ? [c.clientWidth, c.clientHeight] : null,
+        canvasBuf: c ? [c.width, c.height] : null,
+        viewport: R.viewport ? [R.viewport.clientWidth, R.viewport.clientHeight] : null,
+        rect: [Math.round(R.rect.width), Math.round(R.rect.height)],
+        frames: R.diag.frames, msSinceFrame: R.diag.lastFrame ? (Date.now() - R.diag.lastFrame) : null,
+        raf: !!R.raf, contextLost: R.diag.lost, restored: R.diag.restored, glError: R.diag.glError,
+        shadows: R.renderer ? !!R.renderer.shadowMap.enabled : null,
+        rooms: R.slots.length, drawCalls: info ? info.calls : null, triangles: info ? info.triangles : null,
+        cameraZoom: R.camera ? R.camera.zoom : null, reduceMotion: R.reduce, mobile: R.isMobile
+      };
+    },
     debugPath: function (fromId, toId) {
       var A = R.actors[fromId], B = R.actors[toId];
       if (!A || !B) return null;
