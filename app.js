@@ -1198,7 +1198,7 @@
       '- آخر سطر يبدأ بـ «تصعيد للمالك:» واكتب اللي محتاج قرار منه، أو «مفيش حاجة محتاجة تصعيد».\n' +
       'من غير مقدمات ولا مبالغة، ومتألفش أرقام مش موجودة فوق.';
     var usr = 'المشروع: ' + p.name + '\nطلبات موافقة معلقة في المشروع: ' + r.pend + '\nالوكلاء:\n' + r.plain;
-    Groq.chat({ key: cfg.key, model: cfg.model, maxTokens: 320, messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }] })
+    Groq.chat({ key: cfg.key, model: cfg.model, maxTokens: 800, messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }] })
       .then(function (res) {
         var text = stripAsk((res && res.text) || '').trim();
         if (!text) throw { text: 'مفيش رد من الموديل' };
@@ -1430,7 +1430,7 @@
           'انت دلوقتي في اجتماع في قاعة المكتب. الموضوع: «' + m.topic + '». الحاضرين: ' + names + '.\n' +
           'ادّي مساهمة واحدة قصيرة (سطرين بالكتير) من بريفك انت بس، من غير أي سؤال لوكيل تاني.';
         return Groq.chat({
-          key: cfg.key, model: cfg.model, maxTokens: 220,
+          key: cfg.key, model: cfg.model, maxTokens: 700,
           messages: [{ role: 'system', content: sys }, { role: 'user', content: 'مساهمتك في الاجتماع؟' }]
         }).then(function (res) {
           m.minutes.push({ id: x.a.id, name: x.a.name, project: x.p.name, text: stripAsk((res && res.text) || '').trim() || '—' });
@@ -1445,7 +1445,7 @@
       var body = m.minutes.map(function (mm) { return '• ' + mm.name + ': ' + (mm.text || mm.err || '—'); }).join('\n');
       var sys2 = chatBrief(lead.p, lead.a) + '\nانت اللي بتكتب محضر الاجتماع بالعربي المصري: 3-5 سطور، قرارات ونقاط تنفيذ بس، من غير مقدمات.';
       return Groq.chat({
-        key: cfg.key, model: cfg.model, maxTokens: 360,
+        key: cfg.key, model: cfg.model, maxTokens: 900,
         messages: [{ role: 'system', content: sys2 }, { role: 'user', content: 'الموضوع: ' + m.topic + '\nالمساهمات:\n' + body }]
       });
     }).then(function (res) {
@@ -1949,6 +1949,14 @@
     if (chatUI.agentId === agentId) renderChatMsgs();
     return msg;
   }
+  function emptyText(res) {
+    if (res && res.err) return (res.err && res.err.text) || 'مش قادر أوصل للموديل.';
+    if (res && res.finish === 'length') {
+      return 'الموديل صرف ميزانية الرد كلها على التفكير قبل ما يكتب أي حاجة (finish_reason=length). جرّب تقصّر السؤال، أو غيّر الموديل من الإعدادات، أو جرّب تاني.';
+    }
+    return 'الموديل رجّع رد فاضي. جرّب تاني، ولو اتكرر غيّر الموديل من الإعدادات.';
+  }
+
   function finishAnswer(f, list, txt) {
     setAsking(f.a.id, '');
     var shown = stripAsk(txt);
@@ -1970,12 +1978,16 @@
       'ملاحظة: السؤال جاي من وكيل تاني في نفس المكتب («' + f.a.name + '» من مشروع «' + f.p.name + '»). ' +
       'رد من بريفك وبياناتك بس، مختصر ومباشر، ومن غير أي سطر [[ASK]]. ' +
       'متعيدش السؤال في ردك ولا تنقل كلام الوكيل التاني، اكتب الإجابة بس. لو مش من اختصاصك قول كده.';
+    var askCtl = null;
+    try { askCtl = new AbortController(); } catch (e) { askCtl = null; }
+    var askTo = setTimeout(function () { if (askCtl) { try { askCtl.abort(); } catch (e) {} } }, 60000);
     Groq.chat({
-      key: cfg.key, model: cfg.model, maxTokens: 500, signal: chatUI.abort ? chatUI.abort.signal : undefined,
+      key: cfg.key, model: cfg.model, maxTokens: 1100, effort: 'low', signal: askCtl ? askCtl.signal : undefined,
       messages: [{ role: 'system', content: sys }, { role: 'user', content: 'سؤال من ' + f.a.name + ': ' + q }]
     }).then(function (res) {
+      clearTimeout(askTo);
       var ans = ((res && res.text) || '').replace(ASK_RE, '').trim();
-      if (!ans) throw { code: 'empty', text: 'مردش بحاجة.' };
+      if (!ans) throw { code: 'empty', text: emptyText(res) };
       askMsg.answer = ans; gotMsg.answer = ans;
       save();
       if (chatUI.agentId === f.a.id || chatUI.agentId === t.a.id) renderChatMsgs();
@@ -1986,7 +1998,8 @@
         'اكتب سطر واحد بس فيه استنتاج أو خطوة تالية، ولو مفيش حاجة تضيفها اكتب: تمام، ده اللي محتاجه.',
         stream, mtext, box, list, retryMsg);
     }).catch(function (err) {
-      var why = (err && err.text) || 'مش قادر أكلمه دلوقتي.';
+      clearTimeout(askTo);
+      var why = (err && err.name === 'AbortError') ? 'اتأخر أكتر من 60 ثانية ومردش.' : ((err && err.text) || 'مش قادر أكلمه دلوقتي.');
       if (err && err.code === 'rate') why = 'الحد المجاني خلص مؤقتًا عند «' + t.a.name + '».';
       askMsg.err = 'مقدرتش أوصل لـ«' + t.a.name + '»: ' + why;
       gotMsg.err = 'السؤال وصل بس مقدرتش أرد: ' + why;
@@ -2128,7 +2141,7 @@
 
     Groq.chatStream({
       key: cfg.key, model: cfg.model, messages: chatMessages(f.p, f.a),
-      signal: chatUI.abort.signal, maxTokens: 700,
+      signal: chatUI.abort.signal, maxTokens: 1400,
       onDelta: function (d) {
         full += d;
         if (mtext && mtext.textContent.indexOf(d) === -1) { /* noop */ }
@@ -2138,10 +2151,33 @@
     }).then(function (res) {
       var answer = (res && res.text) || full;
       if (!answer) {
-        if (stream.parentNode) stream.parentNode.removeChild(stream);
-        chatUI.busy = false; chatUI.abort = null; syncChatUi();
-        chatFail('الوكيل مردش بحاجة. جرب تاني.', true); return;
+        // gpt-oss can spend the whole budget on reasoning and return empty content;
+        // retry once without streaming, with more room, before telling the user anything
+        var retryCtl = null;
+        try { retryCtl = new AbortController(); } catch (e) { retryCtl = null; }
+        var to = setTimeout(function () { if (retryCtl) { try { retryCtl.abort(); } catch (e) {} } }, 45000);
+        var retryOpts = { key: cfg.key, model: cfg.model, messages: chatMessages(f.p, f.a), maxTokens: 1600, effort: 'low' };
+        if (retryCtl) retryOpts.signal = retryCtl.signal;
+        return Groq.chat(retryOpts).then(function (r2) {
+          clearTimeout(to);
+          return { text: (r2 && r2.text) || '', finish: (r2 && r2.finish) || '', err: null };
+        }).catch(function (e2) {
+          clearTimeout(to);
+          if (e2 && e2.name === 'AbortError') return { text: '', finish: '', err: { text: 'الرد اتأخر أكتر من 45 ثانية.' } };
+          return { text: '', finish: '', err: e2 };
+        }).then(function (r2) {
+          if (!r2.text) {
+            if (stream.parentNode) stream.parentNode.removeChild(stream);
+            chatUI.busy = false; chatUI.abort = null; syncChatUi();
+            chatFail(emptyText(r2), true);
+            return;
+          }
+          return proceed(r2.text);
+        });
       }
+      return proceed(answer);
+
+      function proceed(answer) {
       var m = ASK_RE.exec(answer);
       var target = m ? findAgent(String(m[1] || '').trim()) : null;
       var q = m ? String(m[2] || '').trim() : '';
@@ -2161,6 +2197,7 @@
       syncChatUi();
       var box2 = $('#cdMsgs');
       runAsk(f, target, q, null, null, box2, list, text);
+      }
     }).catch(function (err) {
       chatUI.busy = false; chatUI.abort = null; syncChatUi();
       if (stream.parentNode) stream.parentNode.removeChild(stream);
