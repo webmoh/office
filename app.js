@@ -17,6 +17,47 @@
     done: { label: 'خلص', hex: '#43d97f', css: 'done' },
     paused: { label: 'متوقف', hex: '#8a97ae', css: 'paused' }
   };
+  /* المهمة بقت بأربع حالات + موعد + مخرج. الحقل done فضل موجود كمرآة لحالة «مكتملة»
+     عشان البيانات القديمة وأي كود قديم يفضلوا شغالين. */
+  var TASK_ST = {
+    new: { label: 'جديدة', css: 'new' },
+    doing: { label: 'قيد التنفيذ', css: 'doing' },
+    review: { label: 'بانتظار المراجعة', css: 'review' },
+    done: { label: 'مكتملة', css: 'done' }
+  };
+  var TASK_ORDER = ['new', 'doing', 'review', 'done'];
+  var MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  function taskStatus(t) { return TASK_ST[t && t.status] ? t.status : ((t && t.done) ? 'done' : 'new'); }
+  function isTaskDone(t) { return taskStatus(t) === 'done'; }
+  function isoDay(d) {
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  }
+  function isTaskLate(t) {
+    if (!t || !t.due || isTaskDone(t)) return false;
+    return String(t.due) < isoDay(new Date());
+  }
+  function fmtDue(due) {
+    var s = String(due || '').split('-');
+    if (s.length !== 3) return String(due || '');
+    var d = parseInt(s[2], 10), m = parseInt(s[1], 10);
+    if (!d || !m || !MONTHS_AR[m - 1]) return String(due);
+    return d + ' ' + MONTHS_AR[m - 1] + (String(new Date().getFullYear()) === s[0] ? '' : ' ' + s[0]);
+  }
+  function taskStateOptions(sel) {
+    var k = TASK_ST[sel] ? sel : 'new';
+    return TASK_ORDER.map(function (x) {
+      return '<option value="' + x + '"' + (x === k ? ' selected' : '') + '>' + TASK_ST[x].label + '</option>';
+    }).join('');
+  }
+  function depOptions(a, p, id) {
+    return '<select id="' + id + '" aria-label="مستنية نتيجة مين">' +
+      '<option value="">مش مستنية حد</option>' +
+      agentsOf(p).filter(function (x) { return x.id !== a.id; }).map(function (x) {
+        return '<option value="' + esc(x.id) + '">مستنية نتيجة ' + esc(x.name) + '</option>';
+      }).join('') +
+    '</select>';
+  }
   var ACCENTS = ['#38d6b6', '#8f7df8', '#f2b544', '#59a8f5', '#ef8fb4', '#43d97f'];
   var LOOK_KEYS = ['man', 'young', 'woman', 'youngWoman'];
   var LOOK_LABEL = { man: 'راجل', young: 'شاب', woman: 'سيدة', youngWoman: 'شابة' };
@@ -159,7 +200,16 @@
           linkIds: Array.isArray(a.linkIds) ? a.linkIds.map(String).slice(0, 30) : null,
           color: /^#[0-9a-f]{6}$/i.test(String(a.color || '')) ? String(a.color).toLowerCase() : null,
           tasks: Array.isArray(a.tasks) ? a.tasks.map(function (t, k) {
-            return { id: t.id || ('t' + k + Math.random().toString(36).slice(2, 5)), text: String(t.text || ''), done: !!t.done, dep: t.dep || null };
+            var stk = TASK_ST[t.status] ? t.status : (t.done ? 'done' : 'new');
+            return {
+              id: t.id || ('t' + k + Math.random().toString(36).slice(2, 5)),
+              text: String(t.text || ''),
+              status: stk,
+              done: stk === 'done',
+              due: /^\d{4}-\d{2}-\d{2}$/.test(String(t.due || '')) ? String(t.due) : '',
+              out: String(t.out || '').slice(0, 140),
+              dep: t.dep || null
+            };
           }) : [],
           results: Array.isArray(a.results) ? a.results.slice(0, 20) : []
         };
@@ -225,7 +275,9 @@
               parentId: a.parentId, sup: !!a.sup, kind: a.kind, tracks: a.tracks, touch: a.touch, look: lookOf(a),
               linkIds: Array.isArray(a.linkIds) ? a.linkIds.map(String).slice(0, 30) : null,
               color: a.color || null,
-              tasks: (a.tasks || []).map(function (t) { return { id: t.id, text: t.text, done: !!t.done }; })
+              tasks: (a.tasks || []).map(function (t) {
+                return { id: t.id, text: t.text, status: taskStatus(t), done: isTaskDone(t), due: t.due || '', out: t.out || '' };
+              })
             };
           })
         };
@@ -407,7 +459,7 @@
     }).join('');
   }
   function activityOf(a) {
-    var open = (a && a.tasks ? a.tasks : []).filter(function (t) { return !t.done; });
+    var open = (a && a.tasks ? a.tasks : []).filter(function (t) { return !isTaskDone(t); });
     return open.length ? 'working' : 'idle';
   }
   function syncActivity() {
@@ -963,11 +1015,23 @@
       return '<option value="' + k + '"' + (k === a.status ? ' selected' : '') + '>' + STATUS[k].label + '</option>';
     }).join('');
     var tasks = a.tasks.length ? a.tasks.map(function (t) {
-      return '<div class="task' + (t.done ? ' is-done' : '') + '">' +
-        '<button class="task-check" data-toggle="' + esc(t.id) + '" aria-label="تم">' + (t.done ? '✓' : '') + '</button>' +
-        '<span class="task-text">' + esc(t.text) + '</span>' +
-        (t.dep ? '<span class="task-dep">مستنية ' + esc((agentById(p, t.dep) || {}).name || 'وكيل') + '</span>' : '') +
-        (!t.done && a.id !== (managerOf(p) || {}).id ? '<button class="task-follow" data-follow="' + esc(t.id) + '">متابعة</button>' : '') +
+      var stk = taskStatus(t), late = isTaskLate(t);
+      var depName = t.dep ? ((agentById(p, t.dep) || {}).name || 'وكيل') : '';
+      return '<div class="task' + (stk === 'done' ? ' is-done' : '') + (late ? ' is-late' : '') + '">' +
+        '<button class="task-check" data-toggle="' + esc(t.id) + '" aria-label="تم">' + (stk === 'done' ? '✓' : '') + '</button>' +
+        '<div class="task-main">' +
+          '<div class="task-top">' +
+            '<span class="task-text">' + esc(t.text) + '</span>' +
+            '<select class="tstate tstate-' + TASK_ST[stk].css + '" data-tstate="' + esc(t.id) + '" aria-label="حالة المهمة">' + taskStateOptions(stk) + '</select>' +
+          '</div>' +
+          '<div class="task-meta">' +
+            (late ? '<span class="tdue is-late">فات الموعد · ' + esc(fmtDue(t.due)) + '</span>' :
+              (t.due ? '<span class="tdue">الموعد ' + esc(fmtDue(t.due)) + '</span>' : '')) +
+            (depName ? '<span class="task-dep">مستنية ' + esc(depName) + '</span>' : '') +
+          '</div>' +
+          (t.out ? '<div class="task-out"><b>المخرج:</b> ' + esc(t.out) + '</div>' : '') +
+        '</div>' +
+        (stk !== 'done' && a.id !== (managerOf(p) || {}).id ? '<button class="task-follow" data-follow="' + esc(t.id) + '">متابعة</button>' : '') +
         '<button class="task-del" data-del="' + esc(t.id) + '" aria-label="حذف">✕</button>' +
       '</div>';
     }).join('') : '<p class="hintline">مفيش مهام مسجّلة للوكيل ده.</p>';
@@ -1010,14 +1074,26 @@
         '<div class="field"><label>مسموح يلمس</label>' + touchChips(a) + '</div>' +
         '<div class="field"><label>مهامه</label>' +
           '<div class="tasks" id="agTasks">' + tasks + '</div>' +
-          '<div class="task-add"><input id="agTaskNew" type="text" placeholder="مهمة جديدة للوكيل"/>' +
-            '<select id="agTaskDep" aria-label="مستنية نتيجة مين">' +
-              '<option value="">مش مستنية حد</option>' +
-              agentsOf(p).filter(function (x) { return x.id !== a.id; }).map(function (x) {
-                return '<option value="' + esc(x.id) + '">مستنية نتيجة ' + esc(x.name) + '</option>';
-              }).join('') +
-            '</select>' +
-            '<button class="btn btn-mini" id="agTaskAdd">إضافة</button></div>' +
+          '<div class="task-add" id="agTaskQuick"><input id="agTaskNew" type="text" placeholder="مهمة جديدة للوكيل"/>' +
+            depOptions(a, p, 'agTaskDep') +
+            '<button class="task-addtoggle" id="agTaskMore" type="button">+ موعد ومخرج</button>' +
+            '<button class="btn btn-mini" id="agTaskAdd" type="button">إضافة</button></div>' +
+          '<div class="task-form" id="agTaskForm" hidden>' +
+            '<div><label for="agTaskTitle">عنوان المهمة</label>' +
+              '<input id="agTaskTitle" type="text" placeholder="مهمة جديدة للوكيل"/></div>' +
+            '<div class="tf-row">' +
+              '<div><label for="agTaskDue">الموعد</label><input id="agTaskDue" type="date"/>' +
+                '<span class="hintline" id="agTaskDueEcho"></span></div>' +
+              '<div><label for="agTaskSt">الحالة الابتدائية</label><select id="agTaskSt">' + taskStateOptions('new') + '</select></div>' +
+            '</div>' +
+            '<div><label for="agTaskOut">المخرج المطلوب</label>' +
+              '<input id="agTaskOut" type="text" placeholder="إيه اللي المفروض يتسلّم؟"/></div>' +
+            '<div><label for="agTaskDep2">مستنية نتيجة مين</label>' + depOptions(a, p, 'agTaskDep2') + '</div>' +
+            '<div class="tf-actions">' +
+              '<button class="btn btn-mini btn-primary" id="agTaskAdd2" type="button">أضف المهمة</button>' +
+              '<button class="btn btn-mini" id="agTaskCancel" type="button">إلغاء</button>' +
+            '</div>' +
+          '</div>' +
         '</div>' +
         '<div class="field"><label>نتايجه</label>' + results +
           (run ? '<button class="btn btn-mini" id="agResult">افتح آخر نتيجة · ' + esc(hhmm(run.at)) + '</button>' : '') +
@@ -1073,12 +1149,13 @@
         syncScene();
         toast(a.color ? ('لون «' + a.name + '» اتغير') : ('«' + a.name + '» رجع للون المشروع'));
       });
-      $('#agTaskAdd', root).addEventListener('click', function () {
-        var v = $('#agTaskNew', root).value.trim();
-        if (!v) return;
-        var depSel = $('#agTaskDep', root);
-        var dep = depSel ? (depSel.value || null) : null;
-        a.tasks.push({ id: 't' + Date.now().toString(36), text: v, done: false, dep: dep });
+      function addTask(text, due, status, out, dep) {
+        var stk = TASK_ST[status] ? status : 'new';
+        a.tasks.push({
+          id: 't' + Date.now().toString(36), text: text, status: stk, done: stk === 'done',
+          due: /^\d{4}-\d{2}-\d{2}$/.test(String(due || '')) ? String(due) : '',
+          out: String(out || '').trim().slice(0, 140), dep: dep || null
+        });
         var mgr = managerOf(p);
         if (window.OfficeScene && OfficeScene.handoff) {
           if (dep) {
@@ -1093,6 +1170,53 @@
           }
         }
         save(); closeModal(); renderAll(); openAgentSheet(id);
+      }
+      $('#agTaskAdd', root).addEventListener('click', function () {
+        var v = $('#agTaskNew', root).value.trim();
+        if (!v) return;
+        var depSel = $('#agTaskDep', root);
+        addTask(v, '', 'new', '', depSel ? (depSel.value || null) : null);
+      });
+      var taskMore = $('#agTaskMore', root);
+      if (taskMore) taskMore.addEventListener('click', function () {
+        var quick = $('#agTaskQuick', root), form = $('#agTaskForm', root);
+        var tt = $('#agTaskTitle', root), qq = $('#agTaskNew', root);
+        if (tt && qq) tt.value = qq.value;
+        if (quick) quick.hidden = true;
+        if (form) form.hidden = false;
+        if (tt) tt.focus();
+      });
+      var dueIn = $('#agTaskDue', root), dueEcho = $('#agTaskDueEcho', root);
+      if (dueIn && dueEcho) {
+        var echoDue = function () { dueEcho.textContent = dueIn.value ? ('= ' + fmtDue(dueIn.value)) : ''; };
+        dueIn.addEventListener('change', echoDue);
+        dueIn.addEventListener('input', echoDue);
+      }
+      var taskCancel = $('#agTaskCancel', root);
+      if (taskCancel) taskCancel.addEventListener('click', function () {
+        var quick = $('#agTaskQuick', root), form = $('#agTaskForm', root);
+        var tt = $('#agTaskTitle', root), qq = $('#agTaskNew', root);
+        if (tt && qq) qq.value = tt.value;
+        if (form) form.hidden = true;
+        if (quick) quick.hidden = false;
+      });
+      var taskAdd2 = $('#agTaskAdd2', root);
+      if (taskAdd2) taskAdd2.addEventListener('click', function () {
+        var tt = $('#agTaskTitle', root);
+        var v = tt ? tt.value.trim() : '';
+        if (!v) { if (tt) tt.focus(); return; }
+        var dueEl = $('#agTaskDue', root), stEl = $('#agTaskSt', root);
+        var outEl = $('#agTaskOut', root), depEl = $('#agTaskDep2', root);
+        addTask(v, dueEl ? dueEl.value : '', stEl ? stEl.value : 'new', outEl ? outEl.value : '', depEl ? (depEl.value || null) : null);
+      });
+      root.addEventListener('change', function (ev) {
+        var sel = (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-tstate')) ? ev.target : null;
+        if (!sel) return;
+        var tid2 = sel.getAttribute('data-tstate');
+        var stk2 = TASK_ST[sel.value] ? sel.value : 'new';
+        a.tasks.forEach(function (x) { if (x.id === tid2) { x.status = stk2; x.done = stk2 === 'done'; } });
+        if (window.OfficeScene && OfficeScene.setActivity) OfficeScene.setActivity(a.id, activityOf(a));
+        save(); renderAll(); closeModal(); openAgentSheet(id);
       });
       root.addEventListener('click', function (ev) {
         var f = ev.target.closest('[data-follow]');
@@ -1111,7 +1235,12 @@
         var t = ev.target.closest('[data-toggle]');
         if (t) {
           var tid = t.getAttribute('data-toggle');
-          a.tasks.forEach(function (x) { if (x.id === tid) x.done = !x.done; });
+          a.tasks.forEach(function (x) {
+            if (x.id !== tid) return;
+            var wasDone = isTaskDone(x);
+            x.status = wasDone ? 'new' : 'done';
+            x.done = !wasDone;
+          });
           if (window.OfficeScene && OfficeScene.setActivity) OfficeScene.setActivity(a.id, activityOf(a));
           save(); closeModal(); renderAll(); openAgentSheet(id); return;
         }
@@ -1366,7 +1495,7 @@
     var pend = (state.pending && state.pending.projectName === p.name) ? 1 : 0;
     var rows = kids.map(function (a) {
       var st = STATUS[a.status] || STATUS.active;
-      var open = (a.tasks || []).filter(function (t) { return !t.done; });
+      var open = (a.tasks || []).filter(function (t) { return !isTaskDone(t); });
       var last = (a.results || [])[0] || null;
       var blocked = a.status === 'waiting' ? (open[0] ? open[0].text : 'مستني رد') : '';
       return '<div class="bf-row">' +
@@ -1378,7 +1507,7 @@
         '</div>';
     });
     var plain = kids.map(function (a) {
-      var open = (a.tasks || []).filter(function (t) { return !t.done; });
+      var open = (a.tasks || []).filter(function (t) { return !isTaskDone(t); });
       var last = (a.results || [])[0] || null;
       return '- ' + a.name + ' (' + (a.specialism || a.role || 'وكيل') + '): حالة ' + ((STATUS[a.status] || STATUS.active).label) +
         ' | مهام مفتوحة: ' + (open.length ? open.map(function (t) { return t.text; }).join('، ') : 'مفيش') +
@@ -1462,7 +1591,7 @@
         (kids.length ? '<div class="ow-line"><span class="ow-k">الوكلاء</span><span>' +
           kids.map(function (a) { return esc(a.name) + ' (' + esc((STATUS[a.status] || STATUS.active).label) + ')'; }).join('، ') + '</span></div>' : '') +
         '<div class="ow-line"><span class="ow-k">مهام مفتوحة</span><span>' +
-          agentsOf(p).reduce(function (n, a) { return n + (a.tasks || []).filter(function (t) { return !t.done; }).length; }, 0) + '</span></div>' +
+          agentsOf(p).reduce(function (n, a) { return n + (a.tasks || []).filter(function (t) { return !isTaskDone(t); }).length; }, 0) + '</span></div>' +
       '</div>';
     }).join('');
     var evs = (state.events || []).slice(0, 5).map(function (e) {
@@ -2101,8 +2230,8 @@
   function agentData(p, a) {
     var st = STATUS[a.status] || STATUS.active;
     var tasks = (a.tasks || []);
-    var open = tasks.filter(function (t) { return !t.done; });
-    var done = tasks.filter(function (t) { return t.done; });
+    var open = tasks.filter(function (t) { return !isTaskDone(t); });
+    var done = tasks.filter(function (t) { return isTaskDone(t); });
     var last = (a.results || [])[0] || null;
     var pend = (state.pending && state.pending.projectName === p.name) ? 1 : 0;
     var names = agentsOf(p).map(function (x) { return x.name; });
