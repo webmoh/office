@@ -1371,6 +1371,14 @@
     box.hidden = false;
   }
 
+  /* one small line under the scene: what the figures are doing, never an empty room */
+  function showFigureNote(text) {
+    var el = $('#figNote');
+    if (!el) return;
+    if (text) { el.textContent = text; el.hidden = false; }
+    else { el.hidden = true; el.textContent = ''; }
+  }
+
   function checkScene() {
     if (!window.OfficeScene || !OfficeScene.diagnostics) return;
     var d = OfficeScene.diagnostics();
@@ -1907,7 +1915,7 @@
               '<option value="real"' + (figureStyle() === 'real' ? ' selected' : '') + '>مجسمات واقعية (أربع شخصيات)</option>' +
               '<option value="figures"' + (figureStyle() === 'figures' ? ' selected' : '') + '>مجسمات خفيفة — للأجهزة الضعيفة</option>' +
             '</select>' +
-            '<span class="hintline">الواقعية بتحمّل شخصية واحدة بس للغرفة اللي انت واقف فيها. لو الجهاز بطيء، اختار الخفيفة.</span></div>' +
+            '<span class="hintline">على الموبايل بيحمّل مجسم واحد بس للغرفة اللي بتفتحها، وعلى الكمبيوتر بيحمّل الأربعة. لو الجهاز بطيء، اختار الخفيفة.</span></div>' +
         '</div>' +
       '</div>' +
       '<div class="modal-foot">' +
@@ -3042,6 +3050,9 @@
         sceneOk = false;
         if (window.console) console.warn('scene mount failed', e);
       }
+      try {
+        if (OfficeScene.onFigureNote) OfficeScene.onFigureNote(showFigureNote);
+      } catch (e) {}
       if (OfficeScene.onContextLost) {
         OfficeScene.onContextLost(function () { showSceneFallback('الـ WebGL context اتفصل من المتصفح'); });
       }

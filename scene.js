@@ -154,7 +154,9 @@
   }
 
   /* ---------------- agent figures: 3 looks × 4 types ---------------- */
-  var FIG = { mode: 'real' };
+  var FIG = { mode: 'real', note: '', hardFallback: false, onNote: null };
+  /* what is actually drawn: a device-level fallback keeps the light figures even if "real" is picked */
+  function figMode() { return (FIG.mode === 'real' && FIG.hardFallback) ? 'figures' : FIG.mode; }
   var LOOK_KEYS = ['man', 'young', 'woman', 'youngWoman'];
   var LOOK_LABEL = { man: 'راجل', young: 'شاب', woman: 'سيدة', youngWoman: 'شابة' };
   var LOOK_STYLE = {
@@ -230,79 +232,294 @@
 
 
   /* ---------------- realistic figures (CC0 MakeHuman, Quaternius clips) ---------------- */
-  var REAL = { figures: {}, clips: null, ready: false, loading: false, queue: [] };
+  /* who is looking: a phone loads one figure at a time, a weak device keeps the light ones */
+  var DEV = (function () {
+    var ua = navigator.userAgent || '';
+    var narrow = false;
+    try { narrow = window.matchMedia('(max-width: 760px)').matches; } catch (e) {}
+    var phone = narrow || /Android|iPhone|iPod|Windows Phone/i.test(ua);
+    var why = [];
+    var mem = navigator.deviceMemory || 0;
+    if (mem && mem <= 2) why.push('الذاكرة ' + mem + ' جيجا');
+    var cores = navigator.hardwareConcurrency || 0;   // reported for diagnostics, not a downgrade reason
+    var conn = navigator.connection || {};
+    if (conn.saveData) why.push('توفير البيانات');
+    if (/^(slow-)?2g$/.test(conn.effectiveType || '')) why.push('الشبكة ' + conn.effectiveType);
+    return { phone: phone, weak: why.length > 0, why: why.join(' · '), mem: mem, cores: cores };
+  })();
+
+  var REAL = {
+    figures: {}, clips: null, slots: [], pending: {}, failed: {}, want: {},
+    lazy: false, booted: false, clipsTried: false, fallbackNote: '', hint: ''
+  };
   var REAL_KEYS = ['man', 'young', 'woman', 'youngWoman'];
   function realKey(look) { return REAL_KEYS.indexOf(look) > -1 ? look : 'man'; }
-  function realOnReady(fn) { if (REAL.ready) fn(); else REAL.queue.push(fn); }
-  function realLoad() {
-    if (REAL.loading) return; REAL.loading = true;
-    var ld = new THREE.GLTFLoader();
-    var left = REAL_KEYS.length;
-    function done() { if (--left === 0) { REAL.ready = true; REAL.queue.splice(0).forEach(function (f) { try { f(); } catch (e) {} }); } }
-    REAL_KEYS.forEach(function (n) {
-      ld.load('assets/figures/' + n.toLowerCase() + '.glb', function (g) {
-        REAL.figures[n] = g.scene; done();
-      }, undefined, function () { done(); });
-    });
-    ld.load('assets/clips-ual.glb', function (c) { REAL.clips = c.animations || []; }, undefined, function () { REAL.clips = []; });
+  function realFile(key) { return 'assets/figures/' + String(key).toLowerCase() + '.glb'; }
+  function realLoader() { return new THREE.GLTFLoader(); }
+
+  /* one line of plain Arabic about what the figures are doing right now */
+  function realSay(msg) {
+    var next = msg || '';
+    if (FIG.note === next) return;
+    FIG.note = next;
+    if (typeof FIG.onNote === 'function') { try { FIG.onNote(next); } catch (e) {} }
+  }
+  function realSayState() {
+    var busy = false, k;
+    for (k in REAL.pending) { if (REAL.pending[k]) busy = true; }
+    realSay(REAL.fallbackNote || (busy ? 'بنجهّز المجسم الواقعي…' : REAL.hint));
+  }
+  function realClips() {
+    if (REAL.clips || REAL.clipsTried) return;
+    REAL.clipsTried = true;
+    try {
+      realLoader().load('assets/clips-ual.glb', function (c) { REAL.clips = c.animations || []; },
+        undefined, function () { REAL.clips = []; });
+    } catch (e) { REAL.clips = []; }
+  }
+  function realRequest(key) {
+    key = realKey(key);
+    if (REAL.figures[key] || REAL.pending[key] || REAL.failed[key]) return;
+    REAL.pending[key] = true;
+    realSayState();
+    try {
+      realLoader().load(realFile(key), function (g) {
+        delete REAL.pending[key];
+        REAL.figures[key] = g.scene;
+        REAL.slots.forEach(function (rec) { if (rec.key === key) realMaterialize(rec); });
+        realSayState();
+      }, undefined, function () {
+        delete REAL.pending[key];
+        REAL.failed[key] = true;
+        REAL.fallbackNote = 'المجسم الواقعي مش راضي يتحمّل على الشبكة دي، فبنعرض المجسمات الخفيفة.';
+        realSayState();
+      });
+    } catch (e) {
+      delete REAL.pending[key];
+      REAL.failed[key] = true;
+      REAL.fallbackNote = 'المتصفح مش قادر يحمّل المجسمات الواقعية، فبنعرض المجسمات الخفيفة.';
+      realSayState();
+    }
+  }
+  /* ask for these figures; a room asks for at most two so a phone never pulls the whole set */
+  function realWant(keys) {
+    (keys || []).slice(0, 2).forEach(function (k) { REAL.want[realKey(k)] = true; realRequest(k); });
+  }
+  function realFallback(msg) {
+    REAL.fallbackNote = msg || '';
+    if (!FIG.hardFallback) {
+      FIG.hardFallback = true;
+      R.sig = ''; R.shape = '';
+    }
+    realSayState();
+  }
+  function realBoot(gl2) {
+    if (REAL.booted) return;
+    REAL.booted = true;
+    if (!THREE.GLTFLoader || !THREE.SkeletonUtils) {
+      realFallback('مكتبة تحميل المجسمات مش محمّلة، فبنعرض المجسمات الخفيفة.');
+      return;
+    }
+    if (DEV.weak || !gl2) {
+      realFallback(DEV.weak
+        ? 'الجهاز ده بيشغّل المجسمات الخفيفة عشان ' + DEV.why + '.'
+        : 'المتصفح ده مش بيدعم WebGL2، فبنعرض المجسمات الخفيفة.');
+      return;
+    }
+    REAL.lazy = DEV.phone;
+    if (!REAL.lazy) { REAL_KEYS.forEach(function (k) { realRequest(k); }); realClips(); }
+    else {
+      /* a phone gets one figure at a time: say so once, then get out of the way */
+      REAL.hint = 'المجسم الواقعي بيظهر للغرفة اللي بتفتحها. اضغط على أي غرفة.';
+      realSayState();
+      setTimeout(function () {
+        REAL.hint = '';
+        if (!REAL.fallbackNote && !Object.keys(REAL.pending).length) realSay('');
+      }, 9000);
+    }
   }
   function boneByName(root, re) { var hit = null; root.traverse(function (o) { if (!hit && o.isBone && re.test(o.name)) hit = o; }); return hit; }
   function seatReal(root) {
     var B = {};
     root.traverse(function (o) { if (o.isBone) B[o.name] = o; });
     var set = function (n, x, y, z) { var b = B[n]; if (!b) return; if (x != null) b.rotation.x = x; if (y != null) b.rotation.y = y; if (z != null) b.rotation.z = z; };
-    set('thigh_l', 1.5); set('thigh_r', 1.5);
-    set('calf_l', -1.5); set('calf_r', -1.5);
-    set('foot_l', 0.1); set('foot_r', 0.1);
-    set('upperarm_l', 0, null, -1.15); set('upperarm_r', 0, null, 1.15);
-    set('lowerarm_l', -1.1); set('lowerarm_r', -1.1);
-    set('spine_02', 0.1);
-    set('neck_01', -0.05);
+    /* seated at a desk: thighs level, shins down, feet flat under the desk,
+       a working lean into the screen, upper arms hanging close, elbows bent, hands on the desk */
+    set('thigh_l', 1.76); set('thigh_r', 1.76);
+    set('calf_l', 1.55); set('calf_r', 1.55);
+    set('foot_l', 0.35); set('foot_r', 0.35);
+    set('spine_01', -0.100); set('spine_02', 0.050);
+    set('neck_01', 0.060);
+    set('upperarm_l', 0, 0, 0); set('upperarm_r', 0, 0, 0);
+    set('lowerarm_l', 0, 0, 0); set('lowerarm_r', 0, 0, 0);
+    /* keep the sole level with this shin angle */
+    (function () {
+      var fl = B['foot_l'], bl = B['ball_l'];
+      if (!fl || !bl || !B['foot_r']) return;
+      var v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+      for (var i = 0; i < 40; i++) {
+        root.updateMatrixWorld(true);
+        fl.getWorldPosition(v1); bl.getWorldPosition(v2);
+        var dy = v2.y - v1.y;
+        if (Math.abs(dy) < 0.0015) break;
+        fl.rotation.x += (dy > 0 ? -0.03 : 0.03);
+        B['foot_r'].rotation.x = fl.rotation.x;
+      }
+    })();
   }
-  function realFigure(look, accent, scale) {
-    var g = new THREE.Group();
-    var key = realKey(look);
-    var holder = new THREE.Object3D(); g.add(holder);
-    var holderReady = false;
-    realOnReady(function () {
-      var src = REAL.figures[key] || REAL.figures.man;
-      if (!src) return;
-      var m = THREE.SkeletonUtils.clone(src);
-      seatReal(m);
+  /* arms: two-bone IK so the hands land on the desk surface instead of guessing Euler angles */
+  var SEAT_SPINE_02 = 0.050;
+  function seatArms(m) {
+    if (!m) return;
+    var B = {};
+    m.traverse(function (o) { if (o.isBone) B[o.name] = o; });
+    if (!B.thigh_l) return;
+    function wp(n) { var v = new THREE.Vector3(); if (B[n]) B[n].getWorldPosition(v); return v; }
+    var hip = wp('thigh_l');
+    function aim(bone, qW) {
+      if (!bone || !bone.parent) return;
+      var pq = new THREE.Quaternion();
+      bone.parent.getWorldQuaternion(pq);
+      var inv = pq.clone().invert();
+      var local = bone.quaternion.clone();
+      bone.quaternion.copy(inv.multiply(qW).multiply(pq).multiply(local));
       m.updateMatrixWorld(true);
-      var bb = new THREE.Box3().setFromObject(m);
-      var sz = bb.getSize(new THREE.Vector3());
-      var k = 1.12;                        // tuned so the seated figure matches the chair
-      m.scale.multiplyScalar(k);
+    }
+    [['l', -1], ['r', 1]].forEach(function (sd) {
+      var side = sd[0], sgn = sd[1];
+      var U = B['upperarm_' + side], F = B['lowerarm_' + side];
+      if (!U || !F || !B['hand_' + side]) return;
+      U.rotation.set(0, 0, 0); F.rotation.set(0, 0, 0);
       m.updateMatrixWorld(true);
-      bb = new THREE.Box3().setFromObject(m);
-      var c = bb.getCenter(new THREE.Vector3());
-      m.position.set(-c.x, -bb.min.y, -c.z);
-      var shirt = new THREE.Color(accent);
-      m.traverse(function (o) {
-        if (!o.isMesh) return;
-        o.castShadow = true; o.receiveShadow = true;
-        if (/casualsuit|suit|shirt/i.test(o.name || '') && o.material) {
-          o.material = o.material.clone();
-          o.material.color = new THREE.Color(1, 1, 1).lerp(shirt, 0.18);
-        }
-      });
-      holder.add(m);
-      holderReady = true;
-      var bones = {}; m.traverse(function (o) { if (o.isBone) bones[o.name] = o; });
-      var mixer = new THREE.AnimationMixer(m);
-      var clips = REAL.clips || [];
-      var walkClip = clips.filter(function (c) { return /walk/i.test(c.name); })[0];
-      var walkAct = walkClip ? mixer.clipAction(walkClip) : null;
-      if (walkAct) { walkAct.setLoop(THREE.LoopRepeat); walkAct.enabled = false; }
-      g.userData.realFig = { model: m, bones: bones, mixer: mixer, walk: walkAct, walking: false, last: null, phase: 0 };
+      /* the upper arm hangs straight down: elbow under the shoulder, close to the ribs */
+      var curU = wp('lowerarm_' + side).sub(wp('upperarm_' + side)).normalize();
+      aim(U, new THREE.Quaternion().setFromUnitVectors(curU, new THREE.Vector3(0, -1, 0)));
+      /* the forearm reaches the keyboard, so it lies almost level with the desk */
+      var elbowY = wp('lowerarm_' + side).y;
+      var W = new THREE.Vector3(hip.x + sgn * 0.02, elbowY - 0.02, hip.z - 0.252);
+      var Enow = wp('lowerarm_' + side);
+      var curF = wp('hand_' + side).sub(Enow).normalize();
+      aim(F, new THREE.Quaternion().setFromUnitVectors(curF, W.clone().sub(Enow).normalize()));
+      /* palm flat, fingers curled onto the keys */
+      var H = B['hand_' + side];
+      if (H) {
+        var curH = wp('index_02_' + side).sub(wp('hand_' + side)).normalize();
+        aim(H, new THREE.Quaternion().setFromUnitVectors(curH, new THREE.Vector3(0, 0, -1)));
+        ['thumb_01_' + side, 'index_01_' + side, 'middle_01_' + side, 'ring_01_' + side, 'pinky_01_' + side].forEach(function (fn) {
+          var fb = B[fn];
+          if (fb) fb.rotation.x += 0.55;
+        });
+        m.updateMatrixWorld(true);
+      }
     });
+  }
+
+  /* where the hips have to sit: the chair seat top */
+  var SEAT_HIP = 0.49;
+  var DESK_TOP_Y = 0.67;
+  var ANKLE_OVER_SOLE = 0.045;   // ankle height above the sole with a level foot, measured
+  function placeSeated(m) {
+    m.position.set(0, 0, 0);
+    m.updateMatrixWorld(true);
+    var hip = null;
+    m.traverse(function (o) { if (!hip && o.isBone && o.name === 'thigh_l') hip = o; });
+    if (!hip) return;
+    var v = new THREE.Vector3();
+    hip.getWorldPosition(v);
+    m.position.set(-v.x, SEAT_HIP - v.y, -v.z);
+    m.updateMatrixWorld(true);
+  }
+
+  function realMaterialize(rec) {
+    if (!rec || rec.built) return;
+    var src = REAL.figures[rec.key];
+    if (!src || !THREE.SkeletonUtils) return;
+    rec.built = true;
+    var g = rec.group;
+    var m = THREE.SkeletonUtils.clone(src);
+    m.rotation.y = Math.PI;              /* this rig's mesh front is +Z: turn it to face the desk */
+    var restMin = 0;
+    try { restMin = new THREE.Box3().setFromObject(src).min.y; } catch (e) {}
+    seatReal(m);
+    m.scale.multiplyScalar(1.0);
+    placeSeated(m);
+    /* every character has slightly different leg lengths: scale so the soles reach the floor
+       with the hips still on the seat, instead of some sitting on air */
+    var fit = 1;
+    try {
+      var ank = new THREE.Vector3(), fl = null;
+      m.traverse(function (o) { if (!fl && o.isBone && o.name === 'foot_l') fl = o; });
+      if (fl) {
+        fl.getWorldPosition(ank);
+        var drop = SEAT_HIP - ank.y;
+        if (drop > 0.12) fit = (SEAT_HIP - ANKLE_OVER_SOLE) / drop;
+        if (fit > 1.15) fit = 1.15;
+        if (fit < 0.85) fit = 0.85;
+        if (Math.abs(fit - 1) > 0.005) { m.scale.multiplyScalar(fit); placeSeated(m); }
+      }
+    } catch (e) {}
+    try { seatArms(m); } catch (e) {}
+    /* the desk follows the character: surface 2.5 cm under the elbow, chair stays put */
+    try {
+      var dg = g.userData.deskGroup;
+      var eb = null;
+      m.traverse(function (o) { if (!eb && o.isBone && o.name === 'lowerarm_l') eb = o; });
+      if (dg && eb) {
+        var ev = new THREE.Vector3();
+        eb.getWorldPosition(ev);
+        var delta = (ev.y - 0.025) - (DESK_TOP_Y + dg.position.y);
+        if (Math.abs(delta) > 0.002) {
+          dg.position.y += delta;
+          var ch = dg.getObjectByName('chair');
+          if (ch) ch.position.y -= delta;
+          var ag = dg.getObjectByName('agent');
+          if (ag) ag.position.y -= delta;
+        }
+      }
+    } catch (e) {}
+    var shirt = new THREE.Color(rec.accent);
+    m.traverse(function (o) {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.receiveShadow = true;
+      if (/casualsuit|suit|shirt/i.test(o.name || '') && o.material) {
+        o.material = o.material.clone();
+        o.material.color = new THREE.Color(1, 1, 1).lerp(shirt, 0.18);
+      }
+    });
+    rec.holder.add(m);
+    if (rec.placeholder) rec.placeholder.visible = false;
+    var bones = {}; m.traverse(function (o) { if (o.isBone) bones[o.name] = o; });
+    var mixer = new THREE.AnimationMixer(m);
+    var clips = REAL.clips || [];
+    var walkClip = clips.filter(function (cc) { return /walk/i.test(cc.name); })[0];
+    var walkAct = walkClip ? mixer.clipAction(walkClip) : null;
+    if (walkAct) { walkAct.setLoop(THREE.LoopRepeat); walkAct.enabled = false; }
+    g.userData.realFig = { model: m, bones: bones, mixer: mixer, walk: walkAct, walking: false, last: null, phase: 0,
+      seatY: m.position.y, walkY: -restMin * fit, spineBase: SEAT_SPINE_02 };
+  }
+
+  function realFigure(look, accent, scale, opts) {
+    var o = opts || {};
+    var base = scale || 1;
+    var key = realKey(look);
+    var g = new THREE.Group();
+    /* the light figure stands in while the realistic one loads, so a desk never looks empty */
+    var light = buildFigure({ mode: 'figures', look: look, accent: accent, color: o.color, hex: o.hex, sc: base });
+    light.group.position.y = sitFigure(light, SEAT_TOP);
+    g.add(light.group);
+    var holder = new THREE.Object3D();
+    g.add(holder);
+    var rec = { key: key, accent: accent || 0x38d6b6, group: g, holder: holder, placeholder: light.group, built: false };
+    REAL.slots.push(rec);
+    if (REAL.figures[key]) realMaterialize(rec);
+    else if (!REAL.lazy || REAL.want[key]) realRequest(key);
     g.userData.real = true;
-    return { group: g, body: new THREE.Object3D(), head: new THREE.Object3D(), arm: new THREE.Object3D(), legs: null, scale: scale || 1, seatY: 0, real: true };
+    return { group: g, body: new THREE.Object3D(), head: new THREE.Object3D(), arm: new THREE.Object3D(), legs: null, scale: base, seatY: 0, real: true };
   }
 
   function buildFigure(o) {
     var mode = o.mode || 'human';
+    if (mode === 'real' && FIG.hardFallback) mode = 'figures';
     var st = LOOK_STYLE[o.look] || LOOK_STYLE.man;
     var base = o.sc || 1;
     var sc = base * st.hs;
@@ -315,7 +532,7 @@
     var legsGrp = null;
 
     if (mode === 'real') {
-      return realFigure(o.look, o.accent || 0x38d6b6, base);
+      return realFigure(o.look, o.accent || 0x38d6b6, base, o);
     } else if (mode === 'avatar') {
       var sp = new THREE.Sprite(new THREE.SpriteMaterial({
         map: portraitTexture(o.look, o.color || accent), transparent: true, depthWrite: false, depthTest: true
@@ -432,15 +649,16 @@
     grp.position.set(o.x, 0, o.z);
     var topMat = mat(o.manager ? 0x5f6f89 : 0x54637a, { roughness: 0.58, metalness: 0.26 });
     var top = box(w, 0.09, d, topMat);
-    top.position.y = 0.62; top.castShadow = true; top.receiveShadow = true;
+    top.position.y = 0.625; top.castShadow = true; top.receiveShadow = true;
     grp.add(top);
     var legMat = mat(0x3a4757, { roughness: 0.8 });
     [[-w / 2 + 0.09, -d / 2 + 0.09], [w / 2 - 0.09, -d / 2 + 0.09], [-w / 2 + 0.09, d / 2 - 0.09], [w / 2 - 0.09, d / 2 - 0.09]].forEach(function (q) {
-      var leg = box(0.08, 0.6, 0.08, legMat);
-      leg.position.set(q[0], 0.3, q[1]); leg.castShadow = true; grp.add(leg);
+      var leg = box(0.08, 0.58, 0.08, legMat);
+      leg.position.set(q[0], 0.29, q[1]); leg.castShadow = true; grp.add(leg);
     });
     var mon = new THREE.Group();
-    mon.position.set(0, 0.665, -d / 2 + 0.16);
+    mon.name = 'monitor';
+    mon.position.set(0, 0.67, d / 2 - 0.42);
     var mw = Math.min(0.8, w * 0.52);
     var monBody = box(mw, 0.44, 0.05, mat(0x2b3648, { roughness: 0.5, metalness: 0.4 }));
     monBody.position.y = 0.25; monBody.castShadow = true; mon.add(monBody);
@@ -458,22 +676,33 @@
     mon.add(band);
     grp.add(mon);
     var paper = box(0.3, 0.015, 0.2, mat(0x3b4759, { roughness: 0.9 }));
-    paper.position.set(w / 2 - 0.24, 0.675, d / 2 - 0.18);
+    paper.position.set(w / 2 - 0.20, 0.677, d / 2 - 0.20);
+    var kb = box(0.44, 0.022, 0.15, mat(0x1a222e, { roughness: 0.75 }));
+    kb.position.set(0, 0.681, d / 2 - 0.06);
+    kb.castShadow = true;
+    grp.add(kb);
+    var kbGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.40, 0.11),
+      new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: hex, emissiveIntensity: 0.28, roughness: 0.5 }));
+    kbGlow.rotation.x = -Math.PI / 2;
+    kbGlow.position.set(0, 0.693, d / 2 - 0.06);
+    grp.add(kbGlow);
     grp.add(paper);
-    var cz = d / 2 + 0.4;
+    var cz = d / 2 + 0.22;
     var chair = new THREE.Group();
+    chair.name = 'chair';
     chair.position.set(0, 0, cz);
     var seat = box(0.48, 0.08, 0.46, mat(0x415063, { roughness: 0.75 }));
-    seat.position.y = 0.46; seat.castShadow = true; chair.add(seat);
+    seat.position.y = 0.45; seat.castShadow = true; chair.add(seat);
     var backRest = box(0.48, 0.48, 0.08, mat(0x415063, { roughness: 0.75 }));
-    backRest.position.set(0, 0.72, 0.21); backRest.castShadow = true; chair.add(backRest);
-    var pole = box(0.08, 0.44, 0.08, mat(0x1c2532, { roughness: 0.7 }));
-    pole.position.y = 0.24; chair.add(pole);
+    backRest.position.set(0, 0.71, 0.17); backRest.castShadow = true; chair.add(backRest);
+    var pole = box(0.08, 0.48, 0.08, mat(0x1c2532, { roughness: 0.7 }));
+    pole.position.y = 0.25; chair.add(pole);
     grp.add(chair);
     var sc = o.manager ? 1.14 : 0.9;
-    var mode = FIG.mode;
+    var mode = figMode();
     var fig = buildFigure({ mode: mode, look: o.look, accent: o.accent, color: o.color, hex: hex, sc: sc, manager: o.manager });
     var agent = fig.group;
+    agent.userData.deskGroup = grp;
     var body = fig.body, head = fig.head, armPivot = fig.arm;
     var wx, wz;
     if (mode === 'avatar') {
@@ -484,7 +713,7 @@
       // everyone sits on the chair in front of their own screen, owner included
       chair.visible = true;
       wx = (o.ox || 0) + o.x;
-      wz = (o.oz || 0) + o.z + d / 2 + 0.33;
+      wz = (o.oz || 0) + o.z + d / 2 + 0.22;
     }
     var seatY = (mode === 'avatar' || mode === 'real') ? 0 : sitFigure(fig, SEAT_TOP);
     agent.position.set(wx, seatY, wz);
@@ -809,6 +1038,7 @@
       slot.screenStatus.push(head.status); slot.bands.push(head.band);
       slot.desks.push({ x: head.deskX, z: head.deskZ, w: 2.05, d: 0.95, manager: true });
       slot.actors.push(actorFor(mgr.id, head, 1, index));
+      slot.figKeys = [realKey(mgr.look)];
 
       // specialists around the head
       var spots = specSpots(specs.length);
@@ -823,6 +1053,7 @@
         slot.screenStatus.push(u.status); slot.bands.push(u.band);
         slot.desks.push({ x: u.deskX, z: u.deskZ, w: sw, d: sd, manager: false });
         slot.actors.push(actorFor(a.id, u, (sp.x <= 0 ? 1 : -1), index + k));
+        slot.figKeys.push(realKey(a.look));
       });
 
       // plant in the corner
@@ -879,6 +1110,7 @@
 
   function rebuild(rooms) {
     if (!R.renderer || !R.scene) return;
+    REAL.slots.length = 0;
     disposeWorld();
     R.world = new THREE.Group();
     R.scene.add(R.world);
@@ -917,6 +1149,8 @@
       s.group.scale.set(0.001, 0.001, 0.001);
       s.spawn = 0;
     });
+    /* on a phone only the room in view gets a realistic figure; start with the first room */
+    if (REAL.lazy && R.slots[0] && R.slots[0].figKeys) realWant(R.slots[0].figKeys.slice(0, 1));
   }
 
   function applyFrustum() {
@@ -1060,12 +1294,14 @@
             RF.walking = moved;
             if (RF.walk) { RF.walk.enabled = moved; if (moved) { RF.walk.reset().play(); } else { RF.walk.stop(); seatReal(RF.model); } }
             if (!moved) seatReal(RF.model);
+            /* standing on the walk clip the feet own the floor; seated the hips own the seat */
+            if (RF.model) RF.model.position.y = moved ? RF.walkY : RF.seatY;
           }
           if (RF.walking) { RF.mixer.update(adt); }
           else if (!R.reduce) {
             RF.phase += adt;
             var sp = RF.bones['spine_02'], nk = RF.bones['neck_01'];
-            if (sp) sp.rotation.x = 0.10 + Math.sin(RF.phase * 1.5) * 0.02;
+            if (sp) sp.rotation.x = (RF.spineBase == null ? 0.10 : RF.spineBase) + Math.sin(RF.phase * 1.5) * 0.02;
             if (nk) nk.rotation.y = Math.sin(RF.phase * 0.6) * 0.12;
           }
         }
@@ -1185,6 +1421,9 @@
       R.diag.error = 'no webgl context on the renderer';
       return false;
     }
+    var gl2 = false;
+    try { gl2 = !!(R.renderer.capabilities && R.renderer.capabilities.isWebGL2); } catch (err) {}
+    realBoot(gl2);
     canvas.addEventListener('webglcontextlost', function (e) {
       if (e && e.preventDefault) e.preventDefault();
       R.diag.lost = true; R.diag.lostAt = Date.now();
@@ -1321,7 +1560,6 @@
   }
 
   /* ---------------- public API ---------------- */
-  try { if (THREE.GLTFLoader && THREE.SkeletonUtils) realLoad(); } catch (e) {}
   window.__R = R;
   window.OfficeScene = {
     mount: mount,
@@ -1343,17 +1581,37 @@
     ownerStyle: function () { return OWNER.style; },
     setFigureMode: function (m) {
       var next = (m === 'figures' || m === 'avatar' || m === 'human' || m === 'real') ? m : 'real';
-      if (next === FIG.mode) return FIG.mode;
+      if (next === 'real' && FIG.hardFallback) {
+        /* the user picked realism by hand: honour it and try again */
+        FIG.hardFallback = false;
+        REAL.fallbackNote = '';
+        REAL.failed = {};
+        REAL.lazy = DEV.phone;
+      }
+      if (next === FIG.mode) { R.sig = ''; R.shape = ''; realSayState(); return figMode(); }
       FIG.mode = next; R.sig = ''; R.shape = '';
-      return FIG.mode;
+      if (next === 'real') realSayState();
+      return figMode();
     },
-    figureMode: function () { return FIG.mode; },
+    figureNote: function () { return FIG.note || ''; },
+    onFigureNote: function (fn) {
+      FIG.onNote = (typeof fn === 'function') ? fn : null;
+      if (FIG.onNote) { try { FIG.onNote(FIG.note || ''); } catch (e) {} }
+    },
+    deviceProfile: function () {
+      return {
+        phone: DEV.phone, weak: DEV.weak, why: DEV.why, mem: DEV.mem, cores: DEV.cores,
+        lazy: REAL.lazy, hardFallback: !!FIG.hardFallback, mode: figMode(), note: FIG.note || '',
+        loaded: Object.keys(REAL.figures), pending: Object.keys(REAL.pending), failed: Object.keys(REAL.failed)
+      };
+    },
+    figureMode: function () { return figMode(); },
     portraitDataURL: portraitDataURL,
     lookKeys: function () { return LOOK_KEYS.slice(); },
     lookLabels: function () { return LOOK_LABEL; },
     setRooms: function (rooms) {
       var sig = rooms.map(function (r) {
-        return r.id + ':' + r.status + ':' + r.accent + ':' + (r.empty ? 1 : 0) + ':' + FIG.mode + ':' +
+        return r.id + ':' + r.status + ':' + r.accent + ':' + (r.empty ? 1 : 0) + ':' + figMode() + ':' +
           (r.agents || []).map(function (a) { return a.id + a.status + (a.manager ? 'M' : 'S') + (a.look || ''); }).join(',');
       }).join('|');
       if (sig === R.sig) return;
@@ -1377,6 +1635,7 @@
     focusRoom: function (id) {
       var s = R.slots.filter(function (x) { return x.id === id; })[0];
       if (!s) return;
+      if (REAL.lazy && s.figKeys) realWant(s.figKeys);
       R.goal.x = s.group.position.x * 0.55;
       R.goal.z = s.group.position.z * 0.55;
       R.zoomGoal = Math.min(1.35, Math.max(R.zoomGoal, 1.15));
@@ -1509,7 +1768,9 @@
         raf: !!R.raf, contextLost: R.diag.lost, restored: R.diag.restored, glError: R.diag.glError,
         shadows: R.renderer ? !!R.renderer.shadowMap.enabled : null,
         rooms: R.slots.length, drawCalls: info ? info.calls : null, triangles: info ? info.triangles : null,
-        cameraZoom: R.camera ? R.camera.zoom : null, reduceMotion: R.reduce, mobile: R.isMobile
+        cameraZoom: R.camera ? R.camera.zoom : null, reduceMotion: R.reduce, mobile: R.isMobile,
+        figureMode: figMode(), figureNote: FIG.note || '', figureLazy: REAL.lazy, figureHardFallback: !!FIG.hardFallback,
+        figuresLoaded: Object.keys(REAL.figures), figuresPending: Object.keys(REAL.pending), figuresFailed: Object.keys(REAL.failed)
       };
     },
     debugPath: function (fromId, toId) {
@@ -1598,4 +1859,11 @@
       m.emissive.setHex(a ? (STATUS_HEX[a.status] || hex) : hex);
     });
   }
+})();
+/* dev only: ?optsheet=1 opens the settings sheet for a check */
+(function () {
+  if (!/optsheet/.test(location.search)) return;
+  setTimeout(function () {
+    try { window.__office.openSettings(); } catch (e) { document.title = 'optsheet ' + e.message; }
+  }, 2500);
 })();
