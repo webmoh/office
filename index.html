@@ -39,6 +39,7 @@
   </header>
 
   <main class="stage">
+    <div class="livebar" id="liveBar" hidden></div>
     <div class="runbar" id="runBar" hidden>
       <span class="rb-dot" aria-hidden="true"></span>
       <span>وضع التنفيذ الفعلي · الوكيل بيشتغل بمفتاحك على الجهاز ده</span>
@@ -48,6 +49,7 @@
     <div class="viewport" id="viewport">
       <canvas id="scene"></canvas>
       <div class="cards" id="cards"></div>
+      <aside class="needs" id="needsPanel" hidden aria-label="محتاجك"></aside>
       <div class="vignette" aria-hidden="true"></div>
       <div class="gl-fallback" id="glFallback" hidden>
         <div class="glf-card">
@@ -111,11 +113,14 @@
 
 <script src="vendor/three.min.js"></script>
 <script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/SkeletonUtils.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
 <script src="scene.js"></script>
 <script src="groq.js"></script>
 <script src="expenses.js"></script>
 <script src="sync.js"></script>
 <script src="keyvault.js"></script>
+<script src="live.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

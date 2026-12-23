@@ -63,7 +63,7 @@
   var LOOK_LABEL = { man: 'راجل', young: 'شاب', woman: 'سيدة', youngWoman: 'شابة' };
   var AGENT_COLORS = [0x4ad6c0, 0x5aa9ff, 0xf2b544, 0xd97cf0, 0x8ce08a, 0xff9a6b, 0x9fb0c9];
   var AGENT_HEX = ['#4ad6c0', '#5aa9ff', '#f2b544', '#d97cf0', '#8ce08a', '#ff9a6b', '#c9d4e4'];
-  var BUILD = 'v0.2.4 · 2026-12-08';
+  var BUILD = 'v0.1.1 · 2026-12-23';
   var memOnly = false, rtTimer = null;
   var linkDraft = [];
   /* agent kinds: the picker label, the one-line hint under it, and the instruction
@@ -222,6 +222,7 @@
         color: /^#[0-9a-f]{6}$/i.test(String(x.color || '')) ? String(x.color).toLowerCase() : null,
         name: x.name || 'مشروع',
         status: STATUS[x.status] ? x.status : 'active',
+        live: (x.live === 'odoo' || x.live === 'n8n') ? x.live : null,
         agents: agents
       };
     });
@@ -268,7 +269,7 @@
       events: (state.events || []).slice(0, 40).map(function (e) { return { ts: e.ts, text: e.text }; }),
       projects: state.projects.map(function (p) {
         return {
-          id: p.id, name: p.name, status: p.status, color: p.color || null,
+          id: p.id, name: p.name, status: p.status, color: p.color || null, live: p.live || null,
           agents: agentsOf(p).map(function (a) {
             return {
               id: a.id, name: a.name, role: a.role, specialism: a.specialism, status: a.status,
@@ -568,6 +569,7 @@
           '<span class="proj-room">' + roomNo(i) + '</span>' +
           '<span class="proj-agents">' + agentsOf(p).length + ' وكيل</span>' +
         '</div>' +
+        (window.Live ? Live.cardLine(p) : '') +
         (rows ? '<div class="agent-rows">' + rows + '</div>'
               : '<div class="proj-agent">بدون وكيل — اضغط + وكيل جديد</div>') +
       '</div>';
@@ -618,6 +620,7 @@
       var el = document.createElement('div');
       el.className = 'card' + (ui.selected === p.id ? ' is-selected' : '') + (ui.search.trim() && !matches(p) ? ' is-dim' : '');
       el.dataset.id = p.id;
+      el.style.setProperty('--acc', p.color || accentFor(i));
       el.innerHTML =
         '<div class="card-title"><span class="dot ' + st.css + '"></span><span>' + esc(p.name) + '</span>' +
         (projectRun(p) ? '<span class="card-run" title="فيه نتيجة محفوظة">✓</span>' : '') +
@@ -626,7 +629,8 @@
         '<div class="card-meta"><span class="card-agent">' +
           esc(mgr ? (n > 1 ? mgr.name + ' +' + (n - 1) : mgr.name) : 'بدون وكيل') + '</span>' +
         (mgr ? '<span class="card-mgr" title="مدير المشروع">مدير</span>' : '') +
-        '<span class="card-st" style="color:' + st.hex + '">' + st.label + '</span></div>';
+        '<span class="card-st" style="color:' + st.hex + '">' + st.label + '</span></div>' +
+        (window.Live ? Live.cardLine(p) : '');
       el.addEventListener('click', function (ev) {
         var c = ev.target.closest('[data-chat]');
         if (c) { ev.stopPropagation(); openChat(c.getAttribute('data-chat')); return; }
@@ -653,8 +657,17 @@
     renderEvents();
     renderCards();
     syncScene();
+    if (window.Live && Live.render) Live.render();
   }
 
+  function figureStyle() {
+    try { var v = localStorage.getItem('msb-figure-v1'); return (v === 'figures' || v === 'real') ? v : 'real'; } catch (e) { return 'real'; }
+  }
+  function applyFigureStyle(v) {
+    try { localStorage.setItem('msb-figure-v1', v); } catch (e) {}
+    if (window.OfficeScene && OfficeScene.setFigureMode) { OfficeScene.setFigureMode(v); syncScene(); }
+    return v;
+  }
   function syncScene() {
     if (!window.OfficeScene || !sceneMounted) return;
     var rooms = state.projects.map(function (p, i) {
@@ -1292,7 +1305,12 @@
             }).join('') +
           '</div>' +
           '<span class="hintline">بيتطبق على لون الغرفة والوكلاء اللي ملهاش لون خاص. بيتحفظ على طول.</span></div>' +
-        '<p class="hintline">أسماء الوكلاء وتخصصاتهم ومهامهم بتتعدل من كارت الوكيل في الغرفة أو من الشريط الجانبي.</p>' +
+        '<div class="field"><label for="edLive">بيانات حية في الغرفة</label><select id="edLive">' +
+          '<option value=""' + (!p.live ? ' selected' : '') + '>بدون</option>' +
+          '<option value="odoo"' + (p.live === 'odoo' ? ' selected' : '') + '>أودو — مسودات الفواتير</option>' +
+          '<option value="n8n"' + (p.live === 'n8n' ? ' selected' : '') + '>n8n — تشغيلات فاشلة</option>' +
+          '</select><span class="hintline">الغرفة بتقرأ من وصلة بنفس الاسم في «الوصلات». قراءة بس — مفيش أي تعديل في أودو أو n8n.</span></div>' +
+                '<p class="hintline">أسماء الوكلاء وتخصصاتهم ومهامهم بتتعدل من كارت الوكيل في الغرفة أو من الشريط الجانبي.</p>' +
       '</div>' +
       '<div class="modal-foot">' +
         '<button class="btn btn-primary" id="edSave">حفظ</button>' +
@@ -1319,6 +1337,9 @@
         p.name = name;
         var st = $('#edStatus', root).value;
         if (STATUS[st] && st !== p.status) { p.status = st; addEvent('حالة «' + p.name + '» بقت: ' + STATUS[st].label); }
+        var lv = $('#edLive', root).value;
+        p.live = (lv === 'odoo' || lv === 'n8n') ? lv : null;
+        if (window.Live) Live.refresh();
         save(); closeModal(); renderAll(); toast('تم الحفظ');
       });
       $('#edDelete', root).addEventListener('click', function () {
@@ -1881,6 +1902,12 @@
         '<div class="st-pane" data-pane="scene" hidden>' +
           '<div class="field"><label>المشهد ثلاثي الأبعاد</label><div class="chips"><button class="btn" id="stDiag" type="button">تشخيص المشهد</button></div>' +
             '<span class="hintline">لو الغرف مش ظاهرة، اضغط هنا: بيوريك WebGL والكانفاس والفريمات وأي غلط من المتصفح.</span></div>' +
+          '<div class="field"><label for="stFigure">شكل الموظفين</label>' +
+            '<select id="stFigure">' +
+              '<option value="real"' + (figureStyle() === 'real' ? ' selected' : '') + '>مجسمات واقعية (أربع شخصيات)</option>' +
+              '<option value="figures"' + (figureStyle() === 'figures' ? ' selected' : '') + '>مجسمات خفيفة — للأجهزة الضعيفة</option>' +
+            '</select>' +
+            '<span class="hintline">الواقعية بتحمّل شخصية واحدة بس للغرفة اللي انت واقف فيها. لو الجهاز بطيء، اختار الخفيفة.</span></div>' +
         '</div>' +
       '</div>' +
       '<div class="modal-foot">' +
@@ -1912,6 +1939,8 @@
       var out = $('#stTestOut', root);
       var sdiag = $('#stDiag', root);
       if (sdiag) sdiag.addEventListener('click', openDiag);
+      var sfig = $('#stFigure', root);
+      if (sfig) sfig.addEventListener('change', function () { applyFigureStyle(sfig.value); });
       $('#stCancel', root).addEventListener('click', closeModal);
       $('#stKeyShow', root).addEventListener('click', function () {
         var f = $('#stKey', root);
@@ -2993,6 +3022,7 @@
     var sceneOk = false;
     if (window.OfficeScene) {
       try {
+        try { OfficeScene.setFigureMode(figureStyle()); } catch (e) {}
         sceneOk = OfficeScene.mount($('#scene'), $('#viewport'), {
         onPick: function (hit) {
           if (!hit) { ui.selected = null; renderSidebar(); renderCards(); OfficeScene.setSelected(null); return; }
@@ -3043,6 +3073,7 @@
         });
       }
     }
+    if (window.Live) Live.start();
     renderAll();
     window.__office = { state: state, ui: ui, save: save, render: renderAll, seed: seed, openChat: openChat, sendChat: sendChat, openApproval: openApproval, openAgentSheet: openAgentSheet, openRoomSheet: openRoomSheet, syncPayload: syncPayload, sceneFallback: showSceneFallback, checkScene: checkScene, adoptCloudKey: adoptCloudKey, openSettings: openSettings, openOwner: openOwner, openMeetings: openMeetings, tickMeetings: tickMeetings, startMeeting: startMeeting, openMinutes: openMinutes, openBrief: openBrief, briefRoster: briefRoster, ensureManagers: ensureManagers,
       setLook: function (m) {
