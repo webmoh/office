@@ -222,7 +222,7 @@
         color: /^#[0-9a-f]{6}$/i.test(String(x.color || '')) ? String(x.color).toLowerCase() : null,
         name: x.name || 'مشروع',
         status: STATUS[x.status] ? x.status : 'active',
-        live: (x.live === 'odoo' || x.live === 'n8n') ? x.live : null,
+        live: (x.live === 'odoo' || x.live === 'n8n' || x.live === 'cost') ? x.live : null,
         agents: agents
       };
     });
@@ -966,6 +966,14 @@
         '<div class="sh-row"><span class="sh-label">حالة المشروع</span>' +
           '<select class="status-select st-' + st.css + '" id="sheetStatus">' + opts + '</select></div>' +
         '<div class="sh-row"><span class="sh-label">الغرفة</span><span class="sh-val">' + roomNo(idx) + '</span></div>' +
+        '<div class="field"><label>مصدر بيانات الغرفة</label>' +
+          '<select id="shLive">' +
+            '<option value=""' + (!p.live ? ' selected' : '') + '>مفيش — بيانات محلية بس</option>' +
+            '<option value="odoo"' + (p.live === 'odoo' ? ' selected' : '') + '>أودو</option>' +
+            '<option value="n8n"' + (p.live === 'n8n' ? ' selected' : '') + '>n8n</option>' +
+            '<option value="cost"' + (p.live === 'cost' ? ' selected' : '') + '>Cost Control</option>' +
+          '</select>' +
+          '<span class="hintline">بيقرا من وصلة الوصلات بس (قراءة فقط). من غير وصلة بيظهر رقم تجريبي مكتوب عليه «تجريبي».</span></div>' +
         '<div class="field"><label>لون المشروع</label>' +
           '<div class="chips color-chips" id="shColor">' +
             '<button class="btn btn-mini color-chip' + (p.color ? '' : ' is-on') + '" type="button" data-color="">افتراضي</button>' +
@@ -994,6 +1002,13 @@
         Array.prototype.forEach.call(shc.querySelectorAll('[data-color]'), function (x) { x.classList.toggle('is-on', x === b); });
         renderAll(); syncScene();
         toast(p.color ? 'لون المشروع اتغير' : 'رجع لون المشروع الافتراضي');
+      });
+      var shLive = $('#shLive', root);
+      if (shLive) shLive.addEventListener('change', function () {
+        p.live = (shLive.value === 'odoo' || shLive.value === 'n8n' || shLive.value === 'cost') ? shLive.value : null;
+        save(); renderAll();
+        if (window.Live && Live.render) Live.render();
+        toast(p.live ? 'الغرفة بقت بتقرا من ' + ({ odoo: 'أودو', n8n: 'n8n', cost: 'Cost Control' })[p.live] : 'الغرفة رجعت لبياناتها المحلية');
       });
       $('#sheetAdd', root).addEventListener('click', function () {
         var mgr = managerOf(p);

@@ -642,6 +642,53 @@
   }
 
   /* ---------------- one desk (one agent) ---------------- */
+  /* monitor content: a small chart, so a desk shows what its agent is doing
+     instead of a flat glowing panel. Same drawing on every desk, tinted by the
+     room accent; the status animation still drives emissiveIntensity on top. */
+  var CHART_CACHE = {};
+  function chartTexture(accent, kind) {
+    var key = (accent >>> 0).toString(16) + '|' + kind;
+    if (CHART_CACHE[key]) return CHART_CACHE[key];
+    var c = document.createElement('canvas'); c.width = 256; c.height = 148;
+    var g = c.getContext('2d');
+    g.fillStyle = '#0b1220'; g.fillRect(0, 0, 256, 148);
+    var col = '#' + ('000000' + (accent >>> 0).toString(16)).slice(-6);
+    g.strokeStyle = 'rgba(120,150,190,.18)'; g.lineWidth = 1;
+    for (var i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, i * 37); g.lineTo(256, i * 37); g.stroke(); }
+    if (kind === 'line') {
+      g.strokeStyle = col; g.lineWidth = 3; g.beginPath();
+      var pts = [0.2, 0.34, 0.28, 0.52, 0.46, 0.7, 0.62, 0.82];
+      for (var p = 0; p < pts.length; p++) {
+        var x = 8 + p * 34, y = 126 - pts[p] * 100;
+        if (!p) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
+      g.fillStyle = col; g.globalAlpha = 0.18;
+      g.lineTo(246, 132); g.lineTo(8, 132); g.closePath(); g.fill(); g.globalAlpha = 1;
+    } else if (kind === 'rows') {
+      for (var r = 0; r < 4; r++) {
+        g.fillStyle = 'rgba(120,150,190,.16)'; g.fillRect(12, 22 + r * 30, 90, 8);
+        g.fillStyle = r === 0 ? 'rgba(242,181,68,.85)' : col;
+        g.globalAlpha = r === 0 ? 1 : 0.7;
+        g.fillRect(150, 22 + r * 30, 94, 8);
+        g.globalAlpha = 1;
+      }
+    } else {
+      var vals = [0.35, 0.55, 0.42, 0.72, 0.6, 0.88, 0.5, 0.66, 0.79];
+      for (var b = 0; b < vals.length; b++) {
+        var h = vals[b] * 100;
+        g.fillStyle = b === 5 ? 'rgba(242,181,68,.9)' : col;
+        g.globalAlpha = b === 5 ? 1 : 0.75;
+        g.fillRect(10 + b * 26, 126 - h, 15, h);
+      }
+      g.globalAlpha = 1;
+    }
+    var tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    CHART_CACHE[key] = tex;
+    return tex;
+  }
+
   function deskUnit(parent, o) {
     var hex = STATUS_HEX[o.status] || 0x38d6b6;
     var w = o.w, d = o.d;
@@ -664,8 +711,9 @@
     monBody.position.y = 0.25; monBody.castShadow = true; mon.add(monBody);
     var stand = box(0.09, 0.16, 0.09, mat(0x161d28, { roughness: 0.6 }));
     stand.position.y = 0.06; mon.add(stand);
+    var chartTex = chartTexture(hex, o.chart || (o.manager ? 'line' : 'bars'));
     var screen = new THREE.Mesh(new THREE.PlaneGeometry(mw - 0.1, 0.35),
-      new THREE.MeshStandardMaterial({ color: 0x0b1220, emissive: hex, emissiveIntensity: 0.85, roughness: 0.35, metalness: 0 }));
+      new THREE.MeshStandardMaterial({ color: 0x0b1220, map: chartTex, emissive: 0xffffff, emissiveMap: chartTex, emissiveIntensity: 0.85, roughness: 0.35, metalness: 0 }));
     screen.position.set(0, 0.25, 0.031);
     mon.add(screen);
     // a thin bright line that scrolls down the screen while the agent is working
@@ -1032,7 +1080,7 @@
       platEdge.position.set(0, 0.245, -0.09);
       g.add(platEdge);
 
-      var head = deskUnit(g, { x: 0, z: -0.92, w: 2.05, d: 0.95, manager: true, accent: accent, status: mgr.status, look: mgr.look, color: mgr.color, ox: x, oz: z });
+      var head = deskUnit(g, { x: 0, z: -0.92, w: 2.05, d: 0.95, manager: true, accent: accent, status: mgr.status, look: mgr.look, color: mgr.color, ox: x, oz: z, chart: 'line' });
       head.roomId = room.id;
       slot.avatars.push(head.avatar); slot.screens.push(head.screenMat);
       slot.screenStatus.push(head.status); slot.bands.push(head.band);
@@ -1047,7 +1095,7 @@
       spots.forEach(function (sp, k) {
         var a = specs[k];
         if (!a) return;
-        var u = deskUnit(g, { x: sp.x, z: sp.z, w: sw, d: sd, manager: false, accent: accent, status: a.status, look: a.look, color: a.color, ox: x, oz: z });
+        var u = deskUnit(g, { x: sp.x, z: sp.z, w: sw, d: sd, manager: false, accent: accent, status: a.status, look: a.look, color: a.color, ox: x, oz: z, chart: ['bars', 'rows', 'line'][k % 3] });
         u.roomId = room.id;
         slot.avatars.push(u.avatar); slot.screens.push(u.screenMat);
         slot.screenStatus.push(u.status); slot.bands.push(u.band);
